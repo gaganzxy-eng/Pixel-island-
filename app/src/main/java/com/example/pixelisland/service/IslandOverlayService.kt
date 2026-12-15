@@ -143,7 +143,7 @@ class IslandOverlayService : Service() {
     val (xPx, yPx) = CutoutHelper.computeSafeWindowOffsetPx(
       settings = settings,
       cutout = cutout,
-      islandWidthDp = settings.compactWidthDp,
+      islandWidthDp = settings.compactWidthDp + 16f,
       density = density,
     )
 
@@ -267,8 +267,8 @@ class IslandOverlayService : Service() {
 
     val widthDp = when (presentation) {
       IslandPresentationState.EXPANDED -> settings.expandedWidthDp
-      IslandPresentationState.MINIMAL -> (settings.compactWidthDp + 34f).coerceAtMost(264f)
-      else -> settings.compactWidthDp
+      IslandPresentationState.MINIMAL -> (settings.compactWidthDp + 34f).coerceAtMost(264f) + 16f
+      else -> settings.compactWidthDp + 16f
     }
     val density = resources.displayMetrics.density.coerceAtLeast(1f)
     val (xPx, yPx) = CutoutHelper.computeSafeWindowOffsetPx(

@@ -191,120 +191,137 @@ fun DynamicIslandPill(
   }
 
   val shape = RoundedCornerShape(animatedRadius)
+  val isExpanded = presentation == IslandPresentationState.EXPANDED
+  val hitBottomPadding = if (isOverlayWindow && !isExpanded) 20.dp else 0.dp
+  val hitHorizontalPadding = if (isOverlayWindow && !isExpanded) 8.dp else 0.dp
+
+  val gestureModifier = if (coordinatorState.isCalibrationMode) {
+    Modifier.pointerInput(Unit) {
+      detectDragGestures(
+        onDragEnd = { callbacks.onDragCalibrationEnd() },
+      ) { change, dragAmount ->
+        change.consume()
+        callbacks.onDragCalibration(
+          dragAmount.x / density,
+          dragAmount.y / density,
+        )
+      }
+    }
+  } else {
+    Modifier.pointerInput(
+      settings.swipeToDismissEnabled,
+      settings.hapticFeedbackEnabled,
+    ) {
+      val touchSlop = viewConfiguration.touchSlop
+      val tapSlop = maxOf(touchSlop, 22.dp.toPx())
+      val swipeThresholdPx = 36.dp.toPx()
+      val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(420L)
+
+      awaitEachGesture {
+        val down = awaitFirstDown(
+          requireUnconsumed = false,
+          pass = PointerEventPass.Final,
+        )
+        var totalDx = 0f
+        var totalDy = 0f
+        var lastPos = down.position
+        var consumedByChild = down.isConsumed
+        var longPressTriggered = false
+        val downTimeMs = System.currentTimeMillis()
+
+        while (true) {
+          val elapsed = System.currentTimeMillis() - downTimeMs
+          val remainingMs = (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
+          val event = if (!longPressTriggered && !consumedByChild) {
+            withTimeoutOrNull(remainingMs) {
+              awaitPointerEvent(PointerEventPass.Final)
+            }
+          } else {
+            awaitPointerEvent(PointerEventPass.Final)
+          }
+
+          if (event == null) {
+            if (!consumedByChild && abs(totalDx) <= tapSlop && abs(totalDy) <= tapSlop) {
+              longPressTriggered = true
+              if (settings.hapticFeedbackEnabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+              }
+              callbacks.onLongPressPill()
+            }
+            continue
+          }
+
+          val change = event.changes.firstOrNull { it.id == down.id } ?: break
+          if (change.isConsumed) {
+            consumedByChild = true
+          }
+          totalDx += change.position.x - lastPos.x
+          totalDy += change.position.y - lastPos.y
+          lastPos = change.position
+
+          if (!change.pressed) {
+            break
+          }
+        }
+
+        if (!longPressTriggered && !consumedByChild) {
+          if (abs(totalDx) <= tapSlop && abs(totalDy) <= tapSlop) {
+            if (settings.hapticFeedbackEnabled) {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            callbacks.onTapPill()
+          } else if (abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy)) {
+            if (totalDx < 0f) {
+              callbacks.onSwipeNextActivity()
+            } else {
+              callbacks.onSwipePreviousActivity()
+            }
+          } else if (settings.swipeToDismissEnabled && totalDy < -swipeThresholdPx && abs(totalDy) >= abs(totalDx)) {
+            callbacks.onSwipeDismiss()
+          }
+        }
+      }
+    }
+  }
 
   Box(
     modifier = modifier
-      .testTag("dynamic_island_pill")
-      .width(animatedWidth)
-      .height(animatedHeight)
-      .shadow(
-        elevation = if (presentation == IslandPresentationState.EXPANDED) 18.dp else 8.dp,
-        shape = shape,
-        ambientColor = accentColor.copy(alpha = 0.35f),
-        spotColor = Color.Black,
-      )
-      .clip(shape)
-      .background(OledBlack)
-      .border(width = if (coordinatorState.isCalibrationMode) 1.5.dp else 1.dp, brush = rimBrush, shape = shape)
-      .then(
-        if (coordinatorState.isCalibrationMode) {
-          Modifier.pointerInput(Unit) {
-            detectDragGestures(
-              onDragEnd = { callbacks.onDragCalibrationEnd() },
-            ) { change, dragAmount ->
-              change.consume()
-              callbacks.onDragCalibration(
-                dragAmount.x / density,
-                dragAmount.y / density,
-              )
-            }
-          }
-        } else {
-          Modifier.pointerInput(
-            settings.swipeToDismissEnabled,
-            settings.hapticFeedbackEnabled,
-          ) {
-            val touchSlop = viewConfiguration.touchSlop
-            val tapSlop = maxOf(touchSlop, 12.dp.toPx())
-            val swipeThresholdPx = 34.dp.toPx()
-            val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(420L)
-
-            awaitEachGesture {
-              val down = awaitFirstDown(
-                requireUnconsumed = false,
-                pass = PointerEventPass.Final,
-              )
-              var totalDx = 0f
-              var totalDy = 0f
-              var lastPos = down.position
-              var consumedByChild = down.isConsumed
-              var longPressTriggered = false
-              val downTimeMs = System.currentTimeMillis()
-
-              while (true) {
-                val elapsed = System.currentTimeMillis() - downTimeMs
-                val remainingMs = (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
-                val event = if (!longPressTriggered && !consumedByChild) {
-                  withTimeoutOrNull(remainingMs) {
-                    awaitPointerEvent(PointerEventPass.Final)
-                  }
-                } else {
-                  awaitPointerEvent(PointerEventPass.Final)
-                }
-
-                if (event == null) {
-                  if (!consumedByChild && abs(totalDx) <= tapSlop && abs(totalDy) <= tapSlop) {
-                    longPressTriggered = true
-                    if (settings.hapticFeedbackEnabled) {
-                      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
-                    callbacks.onLongPressPill()
-                  }
-                  continue
-                }
-
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (change.isConsumed) {
-                  consumedByChild = true
-                }
-                totalDx += change.position.x - lastPos.x
-                totalDy += change.position.y - lastPos.y
-                lastPos = change.position
-
-                if (!change.pressed) {
-                  break
-                }
-              }
-
-              if (!longPressTriggered && !consumedByChild) {
-                if (abs(totalDx) <= tapSlop && abs(totalDy) <= tapSlop) {
-                  if (settings.hapticFeedbackEnabled) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                  }
-                  callbacks.onTapPill()
-                } else if (abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy)) {
-                  if (totalDx < 0f) {
-                    callbacks.onSwipeNextActivity()
-                  } else {
-                    callbacks.onSwipePreviousActivity()
-                  }
-                } else if (settings.swipeToDismissEnabled && totalDy < -swipeThresholdPx && abs(totalDy) >= abs(totalDx)) {
-                  callbacks.onSwipeDismiss()
-                }
-              }
-            }
-          }
-        },
+      .then(gestureModifier)
+      .padding(
+        start = hitHorizontalPadding,
+        end = hitHorizontalPadding,
+        top = 0.dp,
+        bottom = hitBottomPadding,
       ),
-    contentAlignment = Alignment.Center,
+    contentAlignment = Alignment.TopCenter,
   ) {
-    AnimatedContent(
-      targetState = Triple(presentation, coordinatorState.primaryActivity?.id, coordinatorState.isCalibrationMode),
-      transitionSpec = {
-        fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
-      },
-      label = "island_content",
-    ) { (state, _, isCalibrating) ->
+    Box(
+      modifier = Modifier
+        .testTag("dynamic_island_pill")
+        .width(animatedWidth)
+        .height(animatedHeight)
+        .shadow(
+          elevation = if (isExpanded) 18.dp else 8.dp,
+          shape = shape,
+          ambientColor = accentColor.copy(alpha = 0.35f),
+          spotColor = Color.Black,
+        )
+        .clip(shape)
+        .background(OledBlack)
+        .border(
+          width = if (coordinatorState.isCalibrationMode) 1.5.dp else 1.dp,
+          brush = rimBrush,
+          shape = shape,
+        ),
+      contentAlignment = Alignment.Center,
+    ) {
+      AnimatedContent(
+        targetState = Triple(presentation, coordinatorState.primaryActivity?.id, coordinatorState.isCalibrationMode),
+        transitionSpec = {
+          fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+        },
+        label = "island_content",
+      ) { (state, _, isCalibrating) ->
       when {
         isCalibrating -> CalibrationPillContent(
           cutoutGapDp = settings.cutoutGapDp.dp,
@@ -341,6 +358,7 @@ fun DynamicIslandPill(
         )
       }
     }
+  }
   }
 }
 

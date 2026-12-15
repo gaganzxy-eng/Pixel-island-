@@ -23,6 +23,12 @@ object CutoutHelper {
       val bounds = metrics?.bounds
       val windowCutout = cutoutFromInsets
         ?: metrics?.windowInsets?.displayCutout
+        ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          @Suppress("DEPRECATION")
+          wm?.defaultDisplay?.cutout
+        } else {
+          null
+        }
       Triple(
         bounds?.width() ?: resources.displayMetrics.widthPixels,
         bounds?.height() ?: resources.displayMetrics.heightPixels,
