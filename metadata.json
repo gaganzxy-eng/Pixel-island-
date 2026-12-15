@@ -1,0 +1,6 @@
+{
+  "name": "Pixel Island",
+  "description": "Privacy-first Dynamic Island overlay for Google Pixel with camera-cutout aware media, notifications, calls, charging, volume, and timer pills.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

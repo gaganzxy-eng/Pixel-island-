@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Pixel Island</string>
+    <string name="overlay_service_channel_name">Pixel Island Overlay</string>
+    <string name="overlay_service_channel_desc">Keeps the Dynamic Island status overlay running around your camera cutout.</string>
+    <string name="overlay_service_notif_title">Pixel Island is active</string>
+    <string name="overlay_service_notif_text">Tap to configure modules, layout, or pause overlay.</string>
+    <string name="overlay_service_action_pause">Pause Overlay</string>
+    <string name="timer_alert_channel_name">Island Timers</string>
+    <string name="timer_alert_channel_desc">Alerts when a Dynamic Island countdown timer completes.</string>
+    <string name="notification_listener_label">Pixel Island Notification Bridge</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_customize">Customize</string>
+    <string name="nav_modules">Modules</string>
+    <string name="nav_privacy">Privacy</string>
+</resources>
