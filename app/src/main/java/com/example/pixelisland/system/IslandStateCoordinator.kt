@@ -21,49 +21,20 @@ class IslandStateCoordinator(
   private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
 
-  private val settingsFlow = MutableStateFlow(IslandSettings())
-  private val callFlow = MutableStateFlow<IslandActivity.CallActivity?>(null)
-  private val volumeFlow = MutableStateFlow<IslandActivity.VolumeActivity?>(null)
-  private val timerFlow = MutableStateFlow<IslandActivity.TimerActivity?>(null)
-  private val chargingFlow = MutableStateFlow<IslandActivity.ChargingActivity?>(null)
-  private val notificationFlow = MutableStateFlow<IslandActivity.NotificationActivity?>(null)
-  private val mediaFlow = MutableStateFlow<IslandActivity.MediaActivity?>(null)
-  private val previewTestFlow = MutableStateFlow<IslandActivity.PreviewTestActivity?>(null)
+  val activityManager = ActivityManager(scope)
 
+  private val settingsFlow = MutableStateFlow(IslandSettings())
   private val expandedFlow = MutableStateFlow(false)
   private val calibrationModeFlow = MutableStateFlow(false)
   private val deviceLockedFlow = MutableStateFlow(false)
   private val cutoutMetricsFlow = MutableStateFlow(CutoutMetrics())
 
   private var autoCollapseJob: Job? = null
-  private var volumeTimeoutJob: Job? = null
-  private var chargingTimeoutJob: Job? = null
-  private var notificationTimeoutJob: Job? = null
-  private var previewTimeoutJob: Job? = null
-
-  private val activitiesFlow = combine(
-    callFlow,
-    volumeFlow,
-    timerFlow,
-    chargingFlow,
-    notificationFlow,
-    mediaFlow,
-    previewTestFlow,
-  ) { values ->
-    listOfNotNull(
-      values[0] as IslandActivity?,
-      values[1] as IslandActivity?,
-      values[2] as IslandActivity?,
-      values[3] as IslandActivity?,
-      values[4] as IslandActivity?,
-      values[5] as IslandActivity?,
-      values[6] as IslandActivity?,
-    )
-  }
 
   val state: StateFlow<IslandCoordinatorState> = combine(
     settingsFlow,
-    activitiesFlow,
+    activityManager.registry,
+    activityManager.selectedActivityId,
     expandedFlow,
     calibrationModeFlow,
     deviceLockedFlow,
@@ -71,25 +42,24 @@ class IslandStateCoordinator(
   ) { values ->
     val settings = values[0] as IslandSettings
     @Suppress("UNCHECKED_CAST")
-    val rawActivities = values[1] as List<IslandActivity>
-    val isExpanded = values[2] as Boolean
-    val isCalibration = values[3] as Boolean
-    val isLocked = values[4] as Boolean
-    val cutout = values[5] as CutoutMetrics
+    val registry = values[1] as Map<String, IslandActivity>
+    val selectedId = values[2] as String?
+    val isExpanded = values[3] as Boolean
+    val isCalibration = values[4] as Boolean
+    val isLocked = values[5] as Boolean
+    val cutout = values[6] as CutoutMetrics
 
-    val enabledActivities = rawActivities
-      .filter { isActivityEnabled(it, settings) }
-      .sortedWith(compareByDescending<IslandActivity> { it.priority }.thenByDescending { it.timestampMs })
-
-    val primary = enabledActivities.firstOrNull()
-    val secondary = enabledActivities
-      .drop(1)
-      .firstOrNull { !it.isTransient }
+    // Use sorted resolution honoring user priority & manual selection
+    val sorted = activityManager.resolveSortedActivities(settings)
+    val primary = sorted.firstOrNull()
+    val secondary = sorted.drop(1).firstOrNull { it.id != primary?.id }
+    val timers = sorted.filterIsInstance<IslandActivity.TimerActivity>()
+    val notifCount = sorted.count { it is IslandActivity.NotificationActivity }
 
     val presentation = when {
       isCalibration -> IslandPresentationState.COMPACT
-      primary == null -> if (settings.showWhenIdle) IslandPresentationState.IDLE else IslandPresentationState.HIDDEN
       isExpanded -> IslandPresentationState.EXPANDED
+      primary == null -> if (settings.showWhenIdle) IslandPresentationState.IDLE else IslandPresentationState.HIDDEN
       secondary != null -> IslandPresentationState.MINIMAL
       else -> IslandPresentationState.COMPACT
     }
@@ -97,6 +67,9 @@ class IslandStateCoordinator(
     IslandCoordinatorState(
       primaryActivity = primary,
       secondaryActivity = secondary,
+      activeActivities = sorted,
+      activeTimers = timers,
+      notificationQueueSize = notifCount,
       presentationState = presentation,
       isCalibrationMode = isCalibration,
       isDeviceLocked = isLocked,
@@ -111,13 +84,16 @@ class IslandStateCoordinator(
   fun updateSettings(settings: IslandSettings) {
     settingsFlow.value = settings
     if (!settings.enableNotifications) {
-      notificationFlow.value = null
+      clearNotificationMemory()
     }
     if (!settings.enableMedia) {
-      mediaFlow.value = null
+      activityManager.remove(ID_MEDIA)
     }
     if (!settings.enableCalls) {
-      callFlow.value = null
+      activityManager.remove(ID_CALL)
+    }
+    if (!settings.enableTorch) {
+      activityManager.remove(ID_TORCH)
     }
   }
 
@@ -137,7 +113,6 @@ class IslandStateCoordinator(
   }
 
   fun setExpanded(expanded: Boolean) {
-    if (state.value.primaryActivity == null && expanded) return
     expandedFlow.value = expanded
     scheduleAutoCollapseIfNeeded(expanded)
   }
@@ -152,151 +127,176 @@ class IslandStateCoordinator(
     }
   }
 
+  fun switchToNextActivity() {
+    activityManager.switchToNext(settingsFlow.value)
+    refreshInteractionTimer()
+  }
+
+  fun switchToPreviousActivity() {
+    activityManager.switchToPrevious(settingsFlow.value)
+    refreshInteractionTimer()
+  }
+
+  fun promoteSecondaryToPrimary() {
+    val secondary = state.value.secondaryActivity ?: return
+    activityManager.selectActivity(secondary.id)
+    refreshInteractionTimer()
+  }
+
+  fun selectActivityById(id: String) {
+    activityManager.selectActivity(id)
+    refreshInteractionTimer()
+  }
+
   fun setCall(call: IslandActivity.CallActivity?) {
-    callFlow.value = call
-    if (call == null && state.value.primaryActivity == null) {
-      expandedFlow.value = false
+    if (call == null) {
+      activityManager.remove(ID_CALL)
+      collapseIfEmpty()
+    } else {
+      activityManager.registerOrUpdate(call.copy(id = ID_CALL))
     }
   }
 
   fun setMedia(media: IslandActivity.MediaActivity?) {
-    mediaFlow.value = media
-    if (media == null && state.value.primaryActivity == null) {
-      expandedFlow.value = false
+    if (media == null) {
+      activityManager.remove(ID_MEDIA)
+      collapseIfEmpty()
+    } else {
+      activityManager.registerOrUpdate(media.copy(id = ID_MEDIA))
     }
   }
 
   fun setTimer(timer: IslandActivity.TimerActivity?) {
-    timerFlow.value = timer
-    if (timer == null && state.value.primaryActivity == null) {
-      expandedFlow.value = false
+    if (timer == null) {
+      activityManager.removeAllByPredicate { it is IslandActivity.TimerActivity }
+      collapseIfEmpty()
+    } else {
+      activityManager.registerOrUpdate(timer)
+    }
+  }
+
+  fun upsertTimer(timer: IslandActivity.TimerActivity) {
+    activityManager.registerOrUpdate(timer)
+  }
+
+  fun removeTimer(timerId: String) {
+    activityManager.remove(timerId)
+    collapseIfEmpty()
+  }
+
+  fun setTorch(enabled: Boolean) {
+    if (!enabled) {
+      activityManager.remove(ID_TORCH)
+      collapseIfEmpty()
+    } else {
+      activityManager.registerOrUpdate(IslandActivity.TorchActivity(id = ID_TORCH, isEnabled = true))
     }
   }
 
   fun showVolume(volume: IslandActivity.VolumeActivity) {
     if (!settingsFlow.value.enableVolume) return
-    volumeFlow.value = volume
-    volumeTimeoutJob?.cancel()
-    volumeTimeoutJob = scope.launch {
-      delay(2_400L)
-      if (!expandedFlow.value) {
-        volumeFlow.value = null
-      } else {
-        delay(2_400L)
-        volumeFlow.value = null
-      }
-    }
+    val ttl = if (expandedFlow.value) 5_200L else 2_600L
+    activityManager.registerOrUpdate(volume.copy(id = ID_VOLUME), ttlMs = ttl)
   }
 
   fun showCharging(charging: IslandActivity.ChargingActivity) {
     if (!settingsFlow.value.enableCharging) return
-    chargingFlow.value = charging
-    chargingTimeoutJob?.cancel()
-    chargingTimeoutJob = scope.launch {
-      delay(4_000L)
-      chargingFlow.value = null
-    }
+    val ttl = if (charging.isLowBattery) 6_000L else 4_200L
+    activityManager.registerOrUpdate(charging.copy(id = ID_CHARGING), ttlMs = ttl)
   }
 
   fun showNotification(notification: IslandActivity.NotificationActivity) {
     val settings = settingsFlow.value
     if (!settings.enableNotifications) return
     if (settings.blockedPackages.contains(notification.packageName)) return
-    notificationFlow.value = notification
-    notificationTimeoutJob?.cancel()
-    notificationTimeoutJob = scope.launch {
-      val timeoutMs = (settings.autoCollapseSeconds.coerceIn(3, 20) * 1000L)
-      delay(timeoutMs)
-      if (!expandedFlow.value) {
-        notificationFlow.value = null
+    val ttl = if (notification.progressMax == null) {
+      settings.autoCollapseSeconds.coerceIn(3, 20) * 1000L
+    } else {
+      null
+    }
+    activityManager.registerOrUpdate(notification, ttlMs = null)
+    if (ttl != null) {
+      activityManager.scheduleExpiration(notification.id, ttl) {
+        !expandedFlow.value || state.value.primaryActivity?.id != notification.id
       }
     }
   }
 
   fun dismissNotificationByKey(key: String) {
-    if (notificationFlow.value?.key == key) {
-      notificationFlow.value = null
-      notificationTimeoutJob?.cancel()
-      if (state.value.primaryActivity == null) {
-        expandedFlow.value = false
-      }
+    activityManager.removeAllByPredicate {
+      it is IslandActivity.NotificationActivity && it.key == key
     }
+    collapseIfEmpty()
   }
 
   fun clearNotificationMemory() {
-    notificationTimeoutJob?.cancel()
-    notificationFlow.value = null
+    activityManager.removeAllByPredicate { it is IslandActivity.NotificationActivity }
+    collapseIfEmpty()
   }
 
   fun showPreviewTest(title: String, subtitle: String) {
-    previewTestFlow.value = IslandActivity.PreviewTestActivity(
-      title = title,
-      subtitle = subtitle,
+    activityManager.registerOrUpdate(
+      IslandActivity.PreviewTestActivity(
+        id = ID_PREVIEW,
+        title = title,
+        subtitle = subtitle,
+      ),
+      ttlMs = 8_000L,
+      pinOnInsert = true,
     )
     expandedFlow.value = true
-    previewTimeoutJob?.cancel()
-    previewTimeoutJob = scope.launch {
-      delay(8_000L)
-      previewTestFlow.value = null
-      expandedFlow.value = false
-    }
     scheduleAutoCollapseIfNeeded(true)
   }
 
   fun dismissCurrentTransient() {
-    val current = state.value.primaryActivity ?: return
+    val current = state.value.primaryActivity
     when (current) {
-      is IslandActivity.NotificationActivity -> {
-        notificationFlow.value = null
-        notificationTimeoutJob?.cancel()
-      }
-      is IslandActivity.ChargingActivity -> {
-        chargingFlow.value = null
-        chargingTimeoutJob?.cancel()
-      }
-      is IslandActivity.VolumeActivity -> {
-        volumeFlow.value = null
-        volumeTimeoutJob?.cancel()
-      }
-      is IslandActivity.PreviewTestActivity -> {
-        previewTestFlow.value = null
-        previewTimeoutJob?.cancel()
-      }
+      is IslandActivity.NotificationActivity,
+      is IslandActivity.ChargingActivity,
+      is IslandActivity.VolumeActivity,
+      is IslandActivity.PreviewTestActivity,
+      -> activityManager.remove(current.id)
       is IslandActivity.TimerActivity -> {
         if (current.isCompleted) {
-          timerFlow.value = null
+          activityManager.remove(current.id)
         }
       }
-      is IslandActivity.MediaActivity, is IslandActivity.CallActivity -> {
-        // Ongoing system activities collapse rather than disappearing permanently
-      }
+      is IslandActivity.TorchActivity,
+      is IslandActivity.MediaActivity,
+      is IslandActivity.CallActivity,
+      null,
+      -> Unit
     }
+    activityManager.clearSelection()
     expandedFlow.value = false
+  }
+
+  private fun collapseIfEmpty() {
+    if (activityManager.registry.value.isEmpty()) {
+      expandedFlow.value = false
+    }
   }
 
   private fun scheduleAutoCollapseIfNeeded(expanded: Boolean) {
     autoCollapseJob?.cancel()
     if (!expanded) return
-    val seconds = settingsFlow.value.autoCollapseSeconds.coerceIn(2, 30)
+    val seconds = settingsFlow.value.autoCollapseSeconds.coerceIn(3, 30)
     autoCollapseJob = scope.launch {
       delay(seconds * 1000L)
       expandedFlow.value = false
-      if (notificationFlow.value != null) {
-        notificationFlow.value = null
+      val primary = state.value.primaryActivity
+      if (primary is IslandActivity.NotificationActivity && primary.progressMax == null) {
+        activityManager.remove(primary.id)
       }
     }
   }
 
-  private fun isActivityEnabled(activity: IslandActivity, settings: IslandSettings): Boolean {
-    return when (activity) {
-      is IslandActivity.CallActivity -> settings.enableCalls
-      is IslandActivity.VolumeActivity -> settings.enableVolume
-      is IslandActivity.TimerActivity -> settings.enableTimers
-      is IslandActivity.ChargingActivity -> settings.enableCharging
-      is IslandActivity.NotificationActivity ->
-        settings.enableNotifications && !settings.blockedPackages.contains(activity.packageName)
-      is IslandActivity.MediaActivity -> settings.enableMedia
-      is IslandActivity.PreviewTestActivity -> true
-    }
+  companion object {
+    const val ID_CALL = "call"
+    const val ID_MEDIA = "media"
+    const val ID_CHARGING = "charging"
+    const val ID_VOLUME = "volume"
+    const val ID_TORCH = "torch"
+    const val ID_PREVIEW = "preview_test"
   }
 }

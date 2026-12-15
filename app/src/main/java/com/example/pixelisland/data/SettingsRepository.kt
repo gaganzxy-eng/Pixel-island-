@@ -11,12 +11,16 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.pixelisland.model.ActivityCategory
 import com.example.pixelisland.model.AnimationSpeedPreset
 import com.example.pixelisland.model.AppThemeMode
 import com.example.pixelisland.model.IslandAccentPreset
 import com.example.pixelisland.model.IslandSettings
+import com.example.pixelisland.model.PersistedTimerSnapshot
+import com.example.pixelisland.model.TimerMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -53,10 +57,14 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     val ENABLE_CHARGING = booleanPreferencesKey("enable_charging")
     val ENABLE_VOLUME = booleanPreferencesKey("enable_volume")
     val ENABLE_TIMERS = booleanPreferencesKey("enable_timers")
+    val ENABLE_TORCH = booleanPreferencesKey("enable_torch")
+    val SHOW_TIMER_PROGRESS_BAR = booleanPreferencesKey("show_timer_progress_bar")
     val SHOW_NOTIFICATION_PREVIEW = booleanPreferencesKey("show_notification_preview")
     val HIDE_SENSITIVE_ON_LOCK_SCREEN = booleanPreferencesKey("hide_sensitive_on_lock_screen")
     val FULL_CHARGE_ALERT = booleanPreferencesKey("full_charge_alert")
     val BLOCKED_PACKAGES = stringSetPreferencesKey("blocked_packages")
+    val PRIORITY_ORDER = stringPreferencesKey("activity_priority_order")
+    val PERSISTED_TIMERS = stringPreferencesKey("persisted_timers_v1")
   }
 
   val settingsFlow: Flow<IslandSettings> =
@@ -119,10 +127,14 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
       prefs[Keys.ENABLE_CHARGING] = updated.enableCharging
       prefs[Keys.ENABLE_VOLUME] = updated.enableVolume
       prefs[Keys.ENABLE_TIMERS] = updated.enableTimers
+      prefs[Keys.ENABLE_TORCH] = updated.enableTorch
+      prefs[Keys.SHOW_TIMER_PROGRESS_BAR] = updated.showTimerProgressBar
       prefs[Keys.SHOW_NOTIFICATION_PREVIEW] = updated.showNotificationPreview
       prefs[Keys.HIDE_SENSITIVE_ON_LOCK_SCREEN] = updated.hideSensitiveOnLockScreen
       prefs[Keys.FULL_CHARGE_ALERT] = updated.fullChargeAlertEnabled
       prefs[Keys.BLOCKED_PACKAGES] = updated.blockedPackages
+      prefs[Keys.PRIORITY_ORDER] = normalizePriorityOrder(updated.activityPriorityOrder)
+        .joinToString(",") { it.name }
     }
   }
 
@@ -145,6 +157,24 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     }
   }
 
+  suspend fun saveTimerSnapshots(snapshots: List<PersistedTimerSnapshot>) {
+    dataStore.edit { prefs ->
+      if (snapshots.isEmpty()) {
+        prefs.remove(Keys.PERSISTED_TIMERS)
+      } else {
+        prefs[Keys.PERSISTED_TIMERS] = serializeTimerSnapshots(snapshots)
+      }
+    }
+  }
+
+  suspend fun loadTimerSnapshots(): List<PersistedTimerSnapshot> {
+    val prefs = dataStore.data
+      .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+      .first()
+    val raw = prefs[Keys.PERSISTED_TIMERS].orEmpty()
+    return deserializeTimerSnapshots(raw)
+  }
+
   private fun mapPreferencesToSettings(prefs: Preferences): IslandSettings {
     val defaults = IslandSettings()
     val animSpeed = prefs[Keys.ANIMATION_SPEED]
@@ -156,6 +186,11 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     val themeMode = prefs[Keys.THEME_MODE]
       ?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
       ?: defaults.themeMode
+    val priorityOrder = prefs[Keys.PRIORITY_ORDER]
+      ?.split(",")
+      ?.mapNotNull { token -> runCatching { ActivityCategory.valueOf(token.trim()) }.getOrNull() }
+      ?.let { normalizePriorityOrder(it) }
+      ?: defaults.activityPriorityOrder
 
     return IslandSettings(
       onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: defaults.onboardingCompleted,
@@ -182,10 +217,70 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
       enableCharging = prefs[Keys.ENABLE_CHARGING] ?: defaults.enableCharging,
       enableVolume = prefs[Keys.ENABLE_VOLUME] ?: defaults.enableVolume,
       enableTimers = prefs[Keys.ENABLE_TIMERS] ?: defaults.enableTimers,
+      enableTorch = prefs[Keys.ENABLE_TORCH] ?: defaults.enableTorch,
+      showTimerProgressBar = prefs[Keys.SHOW_TIMER_PROGRESS_BAR] ?: defaults.showTimerProgressBar,
       showNotificationPreview = prefs[Keys.SHOW_NOTIFICATION_PREVIEW] ?: defaults.showNotificationPreview,
       hideSensitiveOnLockScreen = prefs[Keys.HIDE_SENSITIVE_ON_LOCK_SCREEN] ?: defaults.hideSensitiveOnLockScreen,
       fullChargeAlertEnabled = prefs[Keys.FULL_CHARGE_ALERT] ?: defaults.fullChargeAlertEnabled,
       blockedPackages = prefs[Keys.BLOCKED_PACKAGES] ?: defaults.blockedPackages,
+      activityPriorityOrder = priorityOrder,
     )
+  }
+
+  private fun normalizePriorityOrder(order: List<ActivityCategory>): List<ActivityCategory> {
+    val distinct = order.distinct().toMutableList()
+    for (cat in IslandSettings.DEFAULT_PRIORITY_ORDER) {
+      if (!distinct.contains(cat)) distinct.add(cat)
+    }
+    return distinct
+  }
+
+  companion object {
+    fun serializeTimerSnapshots(snapshots: List<PersistedTimerSnapshot>): String {
+      return snapshots.joinToString("\n") { snap ->
+        val safeLabel = snap.label.replace("|", " ").replace("\n", " ")
+        val lapsStr = snap.lapsMs.joinToString(",")
+        listOf(
+          snap.id,
+          safeLabel,
+          snap.mode.name,
+          snap.remainingMs.toString(),
+          snap.totalMs.toString(),
+          snap.elapsedMs.toString(),
+          snap.isRunning.toString(),
+          snap.isCompleted.toString(),
+          snap.savedWallClockMs.toString(),
+          lapsStr,
+        ).joinToString("|")
+      }
+    }
+
+    fun deserializeTimerSnapshots(raw: String): List<PersistedTimerSnapshot> {
+      if (raw.isBlank()) return emptyList()
+      return raw.lineSequence()
+        .filter { it.isNotBlank() }
+        .mapNotNull { line ->
+          val parts = line.split("|")
+          if (parts.size < 9) return@mapNotNull null
+          val mode = runCatching { TimerMode.valueOf(parts[2]) }.getOrNull() ?: return@mapNotNull null
+          val laps = parts.getOrNull(9)
+            ?.split(",")
+            ?.mapNotNull { it.toLongOrNull() }
+            ?: emptyList()
+          PersistedTimerSnapshot(
+            id = parts[0],
+            label = parts[1],
+            mode = mode,
+            remainingMs = parts[3].toLongOrNull() ?: 0L,
+            totalMs = parts[4].toLongOrNull() ?: 0L,
+            elapsedMs = parts[5].toLongOrNull() ?: 0L,
+            isRunning = parts[6].toBooleanStrictOrNull() ?: false,
+            isCompleted = parts[7].toBooleanStrictOrNull() ?: false,
+            savedWallClockMs = parts[8].toLongOrNull() ?: 0L,
+            lapsMs = laps,
+          )
+        }
+        .toList()
+    }
   }
 }

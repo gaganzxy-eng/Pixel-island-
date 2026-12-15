@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -91,6 +92,9 @@ fun StudioScreen(
   onStartCountdown: (Int) -> Unit,
   onStartStopwatch: () -> Unit,
   modifier: Modifier = Modifier,
+  isTorchOn: Boolean = false,
+  ringerModeLabel: String = "Sound",
+  onTriggerTorch: () -> Unit = {},
 ) {
   Box(
     modifier = modifier.fillMaxSize(),
@@ -145,6 +149,8 @@ fun StudioScreen(
         settings = settings,
         coordinatorState = coordinatorState,
         callbacks = callbacks,
+        isTorchOn = isTorchOn,
+        ringerModeLabel = ringerModeLabel,
       )
 
       // Master Control Card
@@ -283,6 +289,14 @@ fun StudioScreen(
           accent = AmberGlow,
           tag = "trigger_call",
           onClick = onTriggerCall,
+          modifier = Modifier.weight(1f),
+        )
+        QuickTriggerTile(
+          icon = Icons.Rounded.FlashlightOn,
+          label = if (isTorchOn) "Torch (On)" else "Torch",
+          accent = AmberGlow,
+          tag = "trigger_torch",
+          onClick = onTriggerTorch,
           modifier = Modifier.weight(1f),
         )
       }
@@ -490,6 +504,8 @@ fun PixelBezelPreviewCard(
   coordinatorState: IslandCoordinatorState,
   callbacks: IslandCallbacks,
   modifier: Modifier = Modifier,
+  isTorchOn: Boolean = false,
+  ringerModeLabel: String = "Sound",
 ) {
   Card(
     colors = CardDefaults.cardColors(containerColor = ObsidianBg),
@@ -537,7 +553,7 @@ fun PixelBezelPreviewCard(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .height(if (coordinatorState.presentationState.name == "EXPANDED") 196.dp else 72.dp),
+          .height(if (coordinatorState.presentationState.name == "EXPANDED") 216.dp else 72.dp),
         contentAlignment = Alignment.TopCenter,
       ) {
         DynamicIslandPill(
@@ -545,6 +561,8 @@ fun PixelBezelPreviewCard(
           settings = settings,
           callbacks = callbacks,
           showSimulatedCameraDot = true,
+          isTorchOn = isTorchOn,
+          ringerModeLabel = ringerModeLabel,
           modifier = Modifier.offset(
             x = (settings.offsetXdp * 0.45f).dp,
             y = (settings.offsetYdp * 0.45f).dp,

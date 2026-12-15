@@ -34,6 +34,7 @@ class PixelIslandViewModel(application: Application) : AndroidViewModel(applicat
 
   val settingsState: StateFlow<IslandSettings> = app.settingsState
   val coordinatorState: StateFlow<IslandCoordinatorState> = app.coordinator.state
+  val isTorchOn: StateFlow<Boolean> = app.torchMonitor.isTorchOn
 
   private val _permissionStatus = MutableStateFlow(PermissionHelper.getPermissionStatus(app))
   val permissionStatus: StateFlow<PermissionStatus> = _permissionStatus.asStateFlow()
@@ -63,6 +64,7 @@ class PixelIslandViewModel(application: Application) : AndroidViewModel(applicat
   init {
     loadInstalledApps()
     refreshPermissions()
+    app.torchMonitor.start()
   }
 
   fun refreshPermissions() {
@@ -159,6 +161,26 @@ class PixelIslandViewModel(application: Application) : AndroidViewModel(applicat
     app.volumeMonitor.triggerVolumePreview()
   }
 
+  fun triggerTorchToggle() {
+    if (!app.torchMonitor.isTorchAvailable()) {
+      val next = coordinatorState.value.primaryActivity !is IslandActivity.TorchActivity
+      app.coordinator.setTorch(next)
+      if (!next) _statusBannerMessage.value = "Camera flash unavailable on this device."
+    } else {
+      app.torchMonitor.toggleTorch()
+    }
+  }
+
+  fun turnOffTorch() {
+    app.torchMonitor.turnOff()
+  }
+
+  fun cycleRingerMode() {
+    app.volumeMonitor.cycleRingerMode()
+  }
+
+  fun currentRingerLabel(): String = app.volumeMonitor.currentRingerModeLabel()
+
   fun triggerNotificationPreview() {
     app.coordinator.showNotification(
       IslandActivity.NotificationActivity(
@@ -218,8 +240,29 @@ class PixelIslandViewModel(application: Application) : AndroidViewModel(applicat
     app.coordinator.toggleExpanded()
   }
 
+  fun collapseIsland() {
+    app.coordinator.setExpanded(false)
+  }
+
   fun dismissCurrentIsland() {
     app.coordinator.dismissCurrentTransient()
+  }
+
+  fun switchToNextActivity() = app.coordinator.switchToNextActivity()
+  fun switchToPreviousActivity() = app.coordinator.switchToPreviousActivity()
+  fun promoteSecondaryActivity() = app.coordinator.promoteSecondaryToPrimary()
+  fun cycleTimer(forward: Boolean) = app.timerEngine.cycleActiveTimer(forward)
+
+  fun movePriorityCategoryUp(category: com.example.pixelisland.model.ActivityCategory) {
+    updateSettings { cur ->
+      val list = cur.activityPriorityOrder.toMutableList()
+      val idx = list.indexOf(category)
+      if (idx > 0) {
+        list.removeAt(idx)
+        list.add(idx - 1, category)
+      }
+      cur.copy(activityPriorityOrder = list)
+    }
   }
 
   fun onMediaPlayPause() = app.mediaMonitor.togglePlayPause()

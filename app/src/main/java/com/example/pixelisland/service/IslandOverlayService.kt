@@ -13,7 +13,10 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.getValue
@@ -47,8 +50,9 @@ class IslandOverlayService : Service() {
   private val lifecycleOwner = OverlayLifecycleOwner()
 
   private var windowManager: WindowManager? = null
-  private var overlayView: ComposeView? = null
+  private var overlayContainer: View? = null
   private var layoutParams: WindowManager.LayoutParams? = null
+  private var lastAppliedPresentation: IslandPresentationState? = null
 
   private val app: PixelIslandApp
     get() = applicationContext as PixelIslandApp
@@ -116,6 +120,7 @@ class IslandOverlayService : Service() {
     app.mediaMonitor.start()
     app.callMonitor.start()
     app.lockScreenMonitor.start()
+    app.torchMonitor.start()
   }
 
   private fun stopSystemMonitors() {
@@ -124,6 +129,7 @@ class IslandOverlayService : Service() {
     app.mediaMonitor.stop()
     app.callMonitor.stop()
     app.lockScreenMonitor.stop()
+    app.torchMonitor.stop()
   }
 
   private fun attachOverlayWindow() {
@@ -148,6 +154,8 @@ class IslandOverlayService : Service() {
         WindowManager.LayoutParams.TYPE_PHONE
       },
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
       PixelFormat.TRANSLUCENT,
     ).apply {
@@ -170,6 +178,7 @@ class IslandOverlayService : Service() {
       setContent {
         val uiSettings by app.settingsState.collectAsStateWithLifecycle()
         val coordState by app.coordinator.state.collectAsStateWithLifecycle()
+        val torchOn by app.torchMonitor.isTorchOn.collectAsStateWithLifecycle()
 
         PixelIslandTheme(
           themeMode = uiSettings.themeMode,
@@ -182,26 +191,52 @@ class IslandOverlayService : Service() {
               callbacks = buildOverlayCallbacks(),
               showSimulatedCameraDot = false,
               isOverlayWindow = true,
+              isTorchOn = torchOn,
+              ringerModeLabel = app.volumeMonitor.currentRingerModeLabel(),
             )
           }
         }
       }
     }
 
+    val container = object : FrameLayout(this) {
+      override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.action == MotionEvent.ACTION_OUTSIDE &&
+          app.coordinator.state.value.presentationState == IslandPresentationState.EXPANDED
+        ) {
+          app.coordinator.setExpanded(false)
+        }
+        return super.dispatchTouchEvent(ev)
+      }
+    }.apply {
+      setViewTreeLifecycleOwner(lifecycleOwner)
+      setViewTreeSavedStateRegistryOwner(lifecycleOwner)
+      setViewTreeViewModelStoreOwner(lifecycleOwner)
+      addView(
+        composeView,
+        FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.WRAP_CONTENT,
+          FrameLayout.LayoutParams.WRAP_CONTENT,
+        ),
+      )
+    }
+
     runCatching {
-      wm.addView(composeView, params)
-      overlayView = composeView
+      wm.addView(container, params)
+      overlayContainer = container
       layoutParams = params
+      lastAppliedPresentation = app.coordinator.state.value.presentationState
     }
   }
 
   private fun detachOverlayWindow() {
-    val view = overlayView ?: return
+    val view = overlayContainer ?: return
     runCatching {
       windowManager?.removeViewImmediate(view)
     }
-    overlayView = null
+    overlayContainer = null
     layoutParams = null
+    lastAppliedPresentation = null
   }
 
   private fun observeLayoutUpdates() {
@@ -222,7 +257,7 @@ class IslandOverlayService : Service() {
     settings: IslandSettings,
     presentation: IslandPresentationState,
   ) {
-    val view = overlayView ?: return
+    val view = overlayContainer ?: return
     val params = layoutParams ?: return
     val wm = windowManager ?: return
 
@@ -239,9 +274,11 @@ class IslandOverlayService : Service() {
       density = density,
     )
 
-    if (params.x != xPx || params.y != yPx) {
+    val presentationChanged = lastAppliedPresentation != presentation
+    if (params.x != xPx || params.y != yPx || presentationChanged) {
       params.x = xPx
       params.y = yPx
+      lastAppliedPresentation = presentation
       runCatching { wm.updateViewLayout(view, params) }
     }
   }
@@ -254,6 +291,10 @@ class IslandOverlayService : Service() {
         app.coordinator.setCalibrationMode(!currentCalib)
       },
       onSwipeDismiss = { app.coordinator.dismissCurrentTransient() },
+      onSwipeNextActivity = { app.coordinator.switchToNextActivity() },
+      onSwipePreviousActivity = { app.coordinator.switchToPreviousActivity() },
+      onPromoteSecondaryActivity = { app.coordinator.promoteSecondaryToPrimary() },
+      onCollapse = { app.coordinator.setExpanded(false) },
       onDragCalibration = { deltaXdp, deltaYdp ->
         serviceScope.launch {
           app.settingsRepository.updateSettings { cur ->
@@ -314,6 +355,41 @@ class IslandOverlayService : Service() {
       onTimerReset = {
         app.timerEngine.reset()
         app.coordinator.setExpanded(false)
+      },
+      onCycleTimer = { forward ->
+        app.timerEngine.cycleActiveTimer(forward)
+        app.coordinator.refreshInteractionTimer()
+      },
+      onToggleTorch = {
+        app.torchMonitor.toggleTorch()
+        app.coordinator.refreshInteractionTimer()
+      },
+      onTurnOffTorch = {
+        app.torchMonitor.turnOff()
+        app.coordinator.setExpanded(false)
+      },
+      onCycleRinger = {
+        app.volumeMonitor.cycleRingerMode()
+        app.coordinator.refreshInteractionTimer()
+      },
+      onStartQuickTimer = { mins ->
+        app.timerEngine.startCountdown(mins * 60_000L, "$mins min Timer")
+        app.coordinator.setExpanded(true)
+      },
+      onStartStopwatch = {
+        app.timerEngine.startStopwatch("Stopwatch")
+        app.coordinator.setExpanded(true)
+      },
+      onTriggerVolume = {
+        app.volumeMonitor.triggerVolumePreview()
+        app.coordinator.setExpanded(true)
+      },
+      onOpenApp = {
+        app.coordinator.setExpanded(false)
+        val intent = Intent(this, MainActivity::class.java).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        runCatching { startActivity(intent) }
       },
     )
   }

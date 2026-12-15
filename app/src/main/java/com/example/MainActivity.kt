@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
       val apps by viewModel.filteredApps.collectAsStateWithLifecycle()
       val searchQuery by viewModel.appSearchQuery.collectAsStateWithLifecycle()
       val bannerMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
+      val isTorchOn by viewModel.isTorchOn.collectAsStateWithLifecycle()
 
       val lifecycleOwner = LocalLifecycleOwner.current
       DisposableEffect(lifecycleOwner) {
@@ -166,6 +167,7 @@ class MainActivity : ComponentActivity() {
             permissionStatus = permissionStatus,
             apps = apps,
             searchQuery = searchQuery,
+            isTorchOn = isTorchOn,
             snackbarHostState = snackbarHostState,
             onOpenOverlaySettings = openOverlaySettings,
             onOpenNotifListenerSettings = openNotifListenerSettings,
@@ -194,6 +196,7 @@ private fun PixelIslandMainShell(
   permissionStatus: com.example.pixelisland.model.PermissionStatus,
   apps: List<com.example.pixelisland.model.InstalledAppInfo>,
   searchQuery: String,
+  isTorchOn: Boolean,
   snackbarHostState: SnackbarHostState,
   onOpenOverlaySettings: () -> Unit,
   onOpenNotifListenerSettings: () -> Unit,
@@ -219,6 +222,10 @@ private fun PixelIslandMainShell(
       onTapPill = { viewModel.toggleIslandExpanded() },
       onLongPressPill = { viewModel.toggleCalibrationMode() },
       onSwipeDismiss = { viewModel.dismissCurrentIsland() },
+      onSwipeNextActivity = { viewModel.switchToNextActivity() },
+      onSwipePreviousActivity = { viewModel.switchToPreviousActivity() },
+      onPromoteSecondaryActivity = { viewModel.promoteSecondaryActivity() },
+      onCollapse = { viewModel.collapseIsland() },
       onDragCalibration = { dx, dy ->
         viewModel.updateSettings { cur ->
           cur.copy(
@@ -247,6 +254,14 @@ private fun PixelIslandMainShell(
       onTimerAddMinute = { viewModel.addTimerMinute() },
       onTimerLap = { viewModel.lapTimer() },
       onTimerReset = { viewModel.resetTimer() },
+      onCycleTimer = { viewModel.cycleTimer(it) },
+      onToggleTorch = { viewModel.triggerTorchToggle() },
+      onTurnOffTorch = { viewModel.turnOffTorch() },
+      onCycleRinger = { viewModel.cycleRingerMode() },
+      onStartQuickTimer = { viewModel.startCountdown(it) },
+      onStartStopwatch = { viewModel.startStopwatch() },
+      onTriggerVolume = { viewModel.triggerVolumePreview() },
+      onOpenApp = { viewModel.collapseIsland() },
     )
   }
 
@@ -328,6 +343,8 @@ private fun PixelIslandMainShell(
               coordinatorState = coordinatorState,
               permissionStatus = permissionStatus,
               callbacks = previewCallbacks,
+              isTorchOn = isTorchOn,
+              ringerModeLabel = viewModel.currentRingerLabel(),
               onToggleOverlay = { viewModel.setOverlayEnabled(it) },
               onRequestOverlayPermission = onOpenOverlaySettings,
               onTestIsland = { viewModel.triggerTestIsland() },
@@ -337,6 +354,7 @@ private fun PixelIslandMainShell(
               onTriggerVolume = { viewModel.triggerVolumePreview() },
               onTriggerNotification = { viewModel.triggerNotificationPreview() },
               onTriggerCall = { viewModel.triggerCallPreview() },
+              onTriggerTorch = { viewModel.triggerTorchToggle() },
               onStartCountdown = { viewModel.startCountdown(it) },
               onStartStopwatch = { viewModel.startStopwatch() },
             )
@@ -359,6 +377,7 @@ private fun PixelIslandMainShell(
               onSearchQueryChange = { viewModel.updateAppSearchQuery(it) },
               onUpdateSettings = { viewModel.updateSettings(it) },
               onToggleBlockedPackage = { viewModel.toggleBlockedPackage(it) },
+              onMovePriorityUp = { viewModel.movePriorityCategoryUp(it) },
             )
           }
 

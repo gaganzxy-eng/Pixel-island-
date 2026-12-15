@@ -1,5 +1,6 @@
 package com.example.pixelisland.system
 
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -8,26 +9,54 @@ import android.database.ContentObserver
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.example.pixelisland.model.IslandActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class VolumeMonitor(
   private val context: Context,
   private val coordinator: IslandStateCoordinator,
+  private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
 
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+  private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+  private val notificationManager =
+    context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+
   private var registered = false
+  private var watcherJob: Job? = null
+
   private var lastMusicVol = -1
   private var lastRingVol = -1
   private var lastAlarmVol = -1
+  private var lastCallVol = -1
+  private var lastRingerMode = -1
 
   private val volumeReceiver = object : BroadcastReceiver() {
     override fun onReceive(ctx: Context?, intent: Intent?) {
-      if (intent?.action == ACTION_VOLUME_CHANGED) {
-        val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_MUSIC)
-        publishStreamVolume(streamType)
+      when (intent?.action) {
+        ACTION_VOLUME_CHANGED -> {
+          val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_MUSIC)
+          publishStreamVolume(streamType)
+        }
+        AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+          val ringer = audioManager?.ringerMode ?: return
+          if (ringer != lastRingerMode) {
+            lastRingerMode = ringer
+            publishStreamVolume(AudioManager.STREAM_RING)
+          }
+        }
+        Intent.ACTION_SCREEN_ON -> startScreenOnWatcherIfNeeded()
+        Intent.ACTION_SCREEN_OFF -> stopScreenOnWatcher()
       }
     }
   }
@@ -41,7 +70,12 @@ class VolumeMonitor(
   fun start() {
     if (registered) return
     snapshotCurrentVolumes()
-    val filter = IntentFilter(ACTION_VOLUME_CHANGED)
+    val filter = IntentFilter().apply {
+      addAction(ACTION_VOLUME_CHANGED)
+      addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(Intent.ACTION_SCREEN_OFF)
+    }
     ContextCompat.registerReceiver(
       context,
       volumeReceiver,
@@ -56,10 +90,12 @@ class VolumeMonitor(
       )
     }
     registered = true
+    startScreenOnWatcherIfNeeded()
   }
 
   fun stop() {
     if (!registered) return
+    stopScreenOnWatcher()
     runCatching { context.unregisterReceiver(volumeReceiver) }
     runCatching { context.contentResolver.unregisterContentObserver(settingsObserver) }
     registered = false
@@ -86,8 +122,54 @@ class VolumeMonitor(
     publishStreamVolume(streamType)
   }
 
+  fun cycleRingerMode(): String {
+    val am = audioManager ?: return "Ring"
+    val current = am.ringerMode
+    val canSetSilent = notificationManager?.isNotificationPolicyAccessGranted == true
+    val next = when (current) {
+      AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
+      AudioManager.RINGER_MODE_VIBRATE ->
+        if (canSetSilent) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_NORMAL
+      else -> AudioManager.RINGER_MODE_NORMAL
+    }
+    runCatching {
+      am.ringerMode = next
+    }
+    lastRingerMode = am.ringerMode
+    publishStreamVolume(AudioManager.STREAM_RING)
+    return currentRingerModeLabel()
+  }
+
+  fun currentRingerModeLabel(): String {
+    return when (audioManager?.ringerMode) {
+      AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
+      AudioManager.RINGER_MODE_SILENT -> "Silent"
+      else -> "Sound"
+    }
+  }
+
   fun triggerVolumePreview() {
     publishStreamVolume(AudioManager.STREAM_MUSIC)
+  }
+
+  private fun startScreenOnWatcherIfNeeded() {
+    if (!registered) return
+    if (powerManager?.isInteractive == false) return
+    if (watcherJob?.isActive == true) return
+    watcherJob = scope.launch {
+      while (isActive) {
+        delay(220L)
+        if (powerManager?.isInteractive == false) {
+          break
+        }
+        checkPolledVolumeChanges()
+      }
+    }
+  }
+
+  private fun stopScreenOnWatcher() {
+    watcherJob?.cancel()
+    watcherJob = null
   }
 
   private fun snapshotCurrentVolumes() {
@@ -95,6 +177,8 @@ class VolumeMonitor(
     lastMusicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
     lastRingVol = am.getStreamVolume(AudioManager.STREAM_RING)
     lastAlarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
+    lastCallVol = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+    lastRingerMode = am.ringerMode
   }
 
   private fun checkPolledVolumeChanges() {
@@ -103,6 +187,12 @@ class VolumeMonitor(
     if (music != lastMusicVol) {
       lastMusicVol = music
       publishStreamVolume(AudioManager.STREAM_MUSIC)
+      return
+    }
+    val call = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+    if (call != lastCallVol) {
+      lastCallVol = call
+      publishStreamVolume(AudioManager.STREAM_VOICE_CALL)
       return
     }
     val ring = am.getStreamVolume(AudioManager.STREAM_RING)
@@ -115,6 +205,12 @@ class VolumeMonitor(
     if (alarm != lastAlarmVol) {
       lastAlarmVol = alarm
       publishStreamVolume(AudioManager.STREAM_ALARM)
+      return
+    }
+    val ringer = am.ringerMode
+    if (ringer != lastRingerMode) {
+      lastRingerMode = ringer
+      publishStreamVolume(AudioManager.STREAM_RING)
     }
   }
 
@@ -137,11 +233,13 @@ class VolumeMonitor(
       AudioManager.STREAM_MUSIC -> lastMusicVol = current
       AudioManager.STREAM_RING -> lastRingVol = current
       AudioManager.STREAM_ALARM -> lastAlarmVol = current
+      AudioManager.STREAM_VOICE_CALL -> lastCallVol = current
     }
+    lastRingerMode = am.ringerMode
 
     val label = when (normalizedStream) {
       AudioManager.STREAM_MUSIC -> "Media Volume"
-      AudioManager.STREAM_RING -> "Ringtone"
+      AudioManager.STREAM_RING -> "Ring (${currentRingerModeLabel()})"
       AudioManager.STREAM_ALARM -> "Alarm Volume"
       AudioManager.STREAM_VOICE_CALL -> "Call Volume"
       else -> "System Volume"

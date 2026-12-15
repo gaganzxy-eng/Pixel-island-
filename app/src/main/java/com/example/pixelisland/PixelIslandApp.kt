@@ -10,6 +10,7 @@ import com.example.pixelisland.system.IslandStateCoordinator
 import com.example.pixelisland.system.LockScreenMonitor
 import com.example.pixelisland.system.MediaMonitor
 import com.example.pixelisland.system.TimerEngine
+import com.example.pixelisland.system.TorchMonitor
 import com.example.pixelisland.system.VolumeMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,8 @@ class PixelIslandApp : Application() {
     private set
   lateinit var lockScreenMonitor: LockScreenMonitor
     private set
+  lateinit var torchMonitor: TorchMonitor
+    private set
 
   lateinit var settingsState: StateFlow<IslandSettings>
     private set
@@ -50,12 +53,15 @@ class PixelIslandApp : Application() {
     settingsRepository = SettingsRepository(this)
     installedAppsProvider = InstalledAppsProvider(this)
     coordinator = IslandStateCoordinator(appScope)
-    timerEngine = TimerEngine(this, coordinator, scope = appScope)
+    timerEngine = TimerEngine(this, coordinator, settingsRepository = settingsRepository, scope = appScope)
     batteryMonitor = BatteryMonitor(this, coordinator)
-    volumeMonitor = VolumeMonitor(this, coordinator)
+    volumeMonitor = VolumeMonitor(this, coordinator, appScope)
     mediaMonitor = MediaMonitor(this, coordinator, appScope)
     callMonitor = CallMonitor(this, coordinator)
     lockScreenMonitor = LockScreenMonitor(this, coordinator)
+    torchMonitor = TorchMonitor(this, coordinator)
+
+    timerEngine.restorePersistedTimers()
 
     settingsState = settingsRepository.settingsFlow.stateIn(
       scope = appScope,

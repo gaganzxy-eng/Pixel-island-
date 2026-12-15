@@ -11,6 +11,16 @@ enum class IslandPresentationState {
   EXPANDED,
 }
 
+enum class ActivityCategory(val label: String) {
+  CALL("Calls"),
+  NOTIFICATION("Notifications"),
+  TIMER("Timers"),
+  MEDIA("Music & Media"),
+  CHARGING("Battery & Charging"),
+  VOLUME("Volume HUD"),
+  TORCH("Flashlight"),
+}
+
 enum class IslandAccentPreset(val label: String, val colorHex: Long) {
   PIXEL_BLUE("Pixel Blue", 0xFF4C8DFF),
   DYNAMIC("Material You", 0xFF4C8DFF),
@@ -41,6 +51,19 @@ enum class TimerMode {
   STOPWATCH,
 }
 
+data class PersistedTimerSnapshot(
+  val id: String,
+  val label: String,
+  val mode: TimerMode,
+  val remainingMs: Long,
+  val totalMs: Long,
+  val elapsedMs: Long,
+  val isRunning: Boolean,
+  val isCompleted: Boolean,
+  val savedWallClockMs: Long,
+  val lapsMs: List<Long> = emptyList(),
+)
+
 data class IslandSettings(
   val onboardingCompleted: Boolean = false,
   val overlayEnabled: Boolean = false,
@@ -66,10 +89,13 @@ data class IslandSettings(
   val enableCharging: Boolean = true,
   val enableVolume: Boolean = true,
   val enableTimers: Boolean = true,
+  val enableTorch: Boolean = true,
+  val showTimerProgressBar: Boolean = true,
   val showNotificationPreview: Boolean = true,
   val hideSensitiveOnLockScreen: Boolean = true,
   val fullChargeAlertEnabled: Boolean = true,
   val blockedPackages: Set<String> = emptySet(),
+  val activityPriorityOrder: List<ActivityCategory> = DEFAULT_PRIORITY_ORDER,
 ) {
   companion object {
     const val MIN_COMPACT_WIDTH_DP = 112f
@@ -86,11 +112,22 @@ data class IslandSettings(
     const val MAX_OFFSET_Y_DP = 60f
     const val MIN_CUTOUT_GAP_DP = 0f
     const val MAX_CUTOUT_GAP_DP = 48f
+
+    val DEFAULT_PRIORITY_ORDER = listOf(
+      ActivityCategory.CALL,
+      ActivityCategory.NOTIFICATION,
+      ActivityCategory.TIMER,
+      ActivityCategory.MEDIA,
+      ActivityCategory.CHARGING,
+      ActivityCategory.VOLUME,
+      ActivityCategory.TORCH,
+    )
   }
 }
 
 sealed interface IslandActivity {
   val id: String
+  val category: ActivityCategory
   val priority: Int
   val timestampMs: Long
   val isTransient: Boolean
@@ -106,6 +143,7 @@ sealed interface IslandActivity {
     val contentIntent: PendingIntent? = null,
     override val timestampMs: Long = System.currentTimeMillis(),
   ) : IslandActivity {
+    override val category: ActivityCategory = ActivityCategory.CALL
     override val priority: Int = 100
     override val isTransient: Boolean = false
   }
@@ -119,6 +157,7 @@ sealed interface IslandActivity {
     val isMuted: Boolean,
     override val timestampMs: Long = System.currentTimeMillis(),
   ) : IslandActivity {
+    override val category: ActivityCategory = ActivityCategory.VOLUME
     override val priority: Int = 92
     override val isTransient: Boolean = true
 
@@ -138,6 +177,7 @@ sealed interface IslandActivity {
     val lapsMs: List<Long> = emptyList(),
     override val timestampMs: Long = System.currentTimeMillis(),
   ) : IslandActivity {
+    override val category: ActivityCategory = ActivityCategory.TIMER
     override val priority: Int = if (isCompleted) 95 else 82
     override val isTransient: Boolean = false
 
@@ -156,9 +196,15 @@ sealed interface IslandActivity {
     val isFull: Boolean,
     val sourceLabel: String,
     val wattsEstimate: Float? = null,
+    val isDisconnected: Boolean = false,
+    val isLowBattery: Boolean = false,
+    val isBatterySaver: Boolean = false,
+    val isWireless: Boolean = false,
+    val temperatureC: Float? = null,
     override val timestampMs: Long = System.currentTimeMillis(),
   ) : IslandActivity {
-    override val priority: Int = 80
+    override val category: ActivityCategory = ActivityCategory.CHARGING
+    override val priority: Int = if (isLowBattery || isFull) 84 else 80
     override val isTransient: Boolean = true
   }
 
@@ -169,14 +215,20 @@ sealed interface IslandActivity {
     val appName: String,
     val title: String,
     val text: String,
+    val senderName: String = "",
+    val groupKey: String = "",
+    val isImportant: Boolean = false,
     val appIcon: Bitmap? = null,
     val isSensitive: Boolean = false,
+    val progress: Int? = null,
+    val progressMax: Int? = null,
     val contentIntent: PendingIntent? = null,
     val canDismiss: Boolean = true,
     override val timestampMs: Long = System.currentTimeMillis(),
   ) : IslandActivity {
-    override val priority: Int = 78
-    override val isTransient: Boolean = true
+    override val category: ActivityCategory = ActivityCategory.NOTIFICATION
+    override val priority: Int = if (isImportant) 86 else 78
+    override val isTransient: Boolean = progressMax == null
   }
 
   data class MediaActivity(
@@ -191,14 +243,30 @@ sealed interface IslandActivity {
     val positionMs: Long,
     val durationMs: Long,
     val playbackSpeed: Float = 1f,
+    val audioOutputLabel: String = "",
+    val playbackStateLabel: String = if (isPlaying) "Playing" else "Paused",
     val sessionActivity: PendingIntent? = null,
     override val timestampMs: Long = System.currentTimeMillis(),
   ) : IslandActivity {
+    override val category: ActivityCategory = ActivityCategory.MEDIA
     override val priority: Int = 65
     override val isTransient: Boolean = false
 
+    val remainingMs: Long
+      get() = if (durationMs <= 0L) 0L else (durationMs - positionMs).coerceAtLeast(0L)
+
     val progressFraction: Float
       get() = if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+  }
+
+  data class TorchActivity(
+    override val id: String = "torch",
+    val isEnabled: Boolean,
+    override val timestampMs: Long = System.currentTimeMillis(),
+  ) : IslandActivity {
+    override val category: ActivityCategory = ActivityCategory.TORCH
+    override val priority: Int = 74
+    override val isTransient: Boolean = false
   }
 
   data class PreviewTestActivity(
@@ -207,6 +275,7 @@ sealed interface IslandActivity {
     val subtitle: String,
     override val timestampMs: Long = System.currentTimeMillis(),
   ) : IslandActivity {
+    override val category: ActivityCategory = ActivityCategory.NOTIFICATION
     override val priority: Int = 88
     override val isTransient: Boolean = true
   }
@@ -226,6 +295,9 @@ data class CutoutMetrics(
 data class IslandCoordinatorState(
   val primaryActivity: IslandActivity? = null,
   val secondaryActivity: IslandActivity? = null,
+  val activeActivities: List<IslandActivity> = emptyList(),
+  val activeTimers: List<IslandActivity.TimerActivity> = emptyList(),
+  val notificationQueueSize: Int = 0,
   val presentationState: IslandPresentationState = IslandPresentationState.IDLE,
   val isCalibrationMode: Boolean = false,
   val isDeviceLocked: Boolean = false,

@@ -1,9 +1,11 @@
 package com.example.pixelisland.service
 
 import android.app.Notification
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.graphics.drawable.toBitmap
@@ -69,20 +71,36 @@ class IslandNotificationListenerService : NotificationListenerService() {
     if (!settings.enableNotifications) return
     if (settings.blockedPackages.contains(sbn.packageName)) return
 
-    // Skip low-priority silent ongoing background service notifications
+    val progressMaxRaw = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+    val progressRaw = extras.getInt(Notification.EXTRA_PROGRESS, 0)
+    val isIndeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+    val hasDeterminateProgress = !isIndeterminate && progressMaxRaw > 0 && progressRaw in 0..progressMaxRaw
+
+    // Skip low-priority silent ongoing background service notifications unless they carry active progress
     val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
-    if (isOngoing && notification.category != Notification.CATEGORY_TRANSPORT) return
+    if (isOngoing && notification.category != Notification.CATEGORY_TRANSPORT && !hasDeterminateProgress) {
+      return
+    }
 
     val appName = getAppLabel(sbn.packageName)
     val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-    val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+    val rawText = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
       ?: extras.getCharSequence(Notification.EXTRA_TEXT))
       ?.toString()?.trim().orEmpty()
+    val (senderFromMessaging, messagingText) = extractMessagingSnippet(extras)
+    val resolvedText = messagingText.ifBlank { rawText }
+    val senderName = senderFromMessaging
+      .ifBlank { extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty() }
+      .ifBlank { extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty() }
 
-    if (title.isBlank() && text.isBlank()) return
+    if (title.isBlank() && resolvedText.isBlank() && !hasDeterminateProgress) return
 
     val isSensitive = notification.visibility == Notification.VISIBILITY_PRIVATE ||
       notification.visibility == Notification.VISIBILITY_SECRET
+    val isImportant = notification.category == Notification.CATEGORY_MESSAGE ||
+      notification.category == Notification.CATEGORY_ALARM ||
+      @Suppress("DEPRECATION")
+      (notification.priority >= Notification.PRIORITY_HIGH)
 
     val iconBitmap = extractBoundedIcon(sbn)
 
@@ -93,9 +111,14 @@ class IslandNotificationListenerService : NotificationListenerService() {
         packageName = sbn.packageName,
         appName = appName,
         title = title.ifBlank { appName },
-        text = text,
+        text = resolvedText,
+        senderName = senderName,
+        groupKey = sbn.groupKey.orEmpty(),
+        isImportant = isImportant,
         appIcon = iconBitmap,
         isSensitive = isSensitive,
+        progress = if (hasDeterminateProgress) progressRaw else null,
+        progressMax = if (hasDeterminateProgress) progressMaxRaw else null,
         contentIntent = notification.contentIntent,
         canDismiss = sbn.isClearable,
       ),
@@ -108,11 +131,31 @@ class IslandNotificationListenerService : NotificationListenerService() {
     app.callMonitor.onCallNotificationRemoved(sbn.key)
   }
 
+  private fun extractMessagingSnippet(extras: Bundle): Pair<String, String> {
+    @Suppress("DEPRECATION")
+    val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return "" to ""
+    val lastBundle = messages.lastOrNull() as? Bundle ?: return "" to ""
+    val text = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+    val sender = lastBundle.getCharSequence("sender")?.toString()?.trim().orEmpty()
+    return sender to text
+  }
+
   private fun getAppLabel(pkg: String): String {
-    return runCatching {
-      val info = packageManager.getApplicationInfo(pkg, 0)
-      packageManager.getApplicationLabel(info).toString()
-    }.getOrDefault(pkg)
+    return when (pkg) {
+      "com.whatsapp" -> "WhatsApp"
+      "com.instagram.android" -> "Instagram"
+      "org.telegram.messenger" -> "Telegram"
+      "com.snapchat.android" -> "Snapchat"
+      "com.discord" -> "Discord"
+      "com.google.android.gm" -> "Gmail"
+      "com.google.android.apps.messaging" -> "Messages"
+      "com.facebook.katana", "com.facebook.orca" -> "Facebook"
+      "com.google.android.youtube" -> "YouTube"
+      else -> runCatching {
+        val info = packageManager.getApplicationInfo(pkg, 0)
+        packageManager.getApplicationLabel(info).toString()
+      }.getOrDefault(pkg)
+    }
   }
 
   private fun extractBoundedIcon(sbn: StatusBarNotification): Bitmap? {
@@ -135,7 +178,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
       }.getOrDefault(false)
     }
 
-    fun openNotification(activity: IslandActivity.NotificationActivity, appContext: android.content.Context): Boolean {
+    fun openNotification(activity: IslandActivity.NotificationActivity, appContext: Context): Boolean {
       val pending = activity.contentIntent
       if (pending != null) {
         val sent = runCatching {

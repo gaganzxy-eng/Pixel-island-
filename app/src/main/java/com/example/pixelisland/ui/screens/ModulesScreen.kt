@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.pixelisland.model.ActivityCategory
 import com.example.pixelisland.model.InstalledAppInfo
 import com.example.pixelisland.model.IslandSettings
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -44,6 +46,7 @@ fun ModulesScreen(
   onUpdateSettings: ((IslandSettings) -> IslandSettings) -> Unit,
   onToggleBlockedPackage: (String) -> Unit,
   modifier: Modifier = Modifier,
+  onMovePriorityUp: (ActivityCategory) -> Unit = {},
 ) {
   Box(
     modifier = modifier.fillMaxSize(),
@@ -116,6 +119,62 @@ fun ModulesScreen(
               onCheckedChange = { c -> onUpdateSettings { it.copy(enableTimers = c) } },
               testTagName = "module_timers_switch",
             )
+            ToggleRow(
+              title = "Flashlight / Torch",
+              subtitle = "Quick Hub torch toggle & active rear LED pill",
+              checked = settings.enableTorch,
+              onCheckedChange = { c -> onUpdateSettings { it.copy(enableTorch = c) } },
+              testTagName = "module_torch_switch",
+            )
+            ToggleRow(
+              title = "Timer Progress Bar",
+              subtitle = "Show countdown progress bar inside expanded card",
+              checked = settings.showTimerProgressBar,
+              onCheckedChange = { c -> onUpdateSettings { it.copy(showTimerProgressBar = c) } },
+            )
+          }
+        }
+      }
+
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+          shape = RoundedCornerShape(22.dp),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text("Activity Priority Order", style = MaterialTheme.typography.titleMedium)
+            Text(
+              text = "Tap the arrow to promote an activity category when multiple are active.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            settings.activityPriorityOrder.forEachIndexed { idx, category ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "${idx + 1}. ${category.label}",
+                  style = MaterialTheme.typography.bodyMedium,
+                )
+                IconButton(
+                  onClick = { onMovePriorityUp(category) },
+                  enabled = idx > 0,
+                  modifier = Modifier.testTag("priority_up_${category.name}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.ArrowUpward,
+                    contentDescription = "Move ${category.label} up",
+                  )
+                }
+              }
+            }
           }
         }
       }
