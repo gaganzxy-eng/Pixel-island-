@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.session.MediaSession
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
@@ -21,6 +22,16 @@ class IslandNotificationListenerService : NotificationListenerService() {
   override fun onListenerConnected() {
     super.onListenerConnected()
     activeInstance = WeakReference(this)
+    // Scan already-active MediaStyle / Call notifications immediately when service connects
+    runCatching {
+      activeNotifications.orEmpty().forEach { sbn ->
+        val notif = sbn?.notification ?: return@forEach
+        val extras = notif.extras ?: return@forEach
+        if (isMediaNotification(notif, extras)) {
+          forwardMediaNotification(sbn, notif, extras)
+        }
+      }
+    }
     app.mediaMonitor.refreshSessions()
   }
 
@@ -43,10 +54,9 @@ class IslandNotificationListenerService : NotificationListenerService() {
     // Ignore group summary containers
     if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
-    // Skip media style notifications here because MediaMonitor handles live MediaSession controls
-    val template = extras.getString(Notification.EXTRA_TEMPLATE)
-    if (template == "android.app.Notification\$MediaStyle") {
-      app.mediaMonitor.refreshSessions()
+    // Forward media style notifications directly to MediaMonitor with session token & artwork fallback
+    if (isMediaNotification(notification, extras)) {
+      forwardMediaNotification(sbn, notification, extras)
       return
     }
 
@@ -127,8 +137,53 @@ class IslandNotificationListenerService : NotificationListenerService() {
 
   override fun onNotificationRemoved(sbn: StatusBarNotification?) {
     if (sbn == null) return
+    val notif = sbn.notification
+    val extras = notif?.extras
+    if (notif != null && extras != null && isMediaNotification(notif, extras)) {
+      app.mediaMonitor.onMediaNotificationRemoved(sbn.packageName)
+    }
     app.coordinator.dismissNotificationByKey(sbn.key)
     app.callMonitor.onCallNotificationRemoved(sbn.key)
+  }
+
+  private fun isMediaNotification(notification: Notification, extras: Bundle): Boolean {
+    val template = extras.getString(Notification.EXTRA_TEMPLATE)
+    return template == "android.app.Notification\$MediaStyle" ||
+      template == "android.app.Notification\$DecoratedMediaCustomViewStyle" ||
+      extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+  }
+
+  private fun forwardMediaNotification(
+    sbn: StatusBarNotification,
+    notification: Notification,
+    extras: Bundle,
+  ) {
+    val token = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      extras.getParcelable(Notification.EXTRA_MEDIA_SESSION) as? MediaSession.Token
+    }
+    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+    val artist = (extras.getCharSequence(Notification.EXTRA_TEXT)
+      ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+      ?.toString()?.trim().orEmpty()
+
+    val largeIconBitmap = runCatching {
+      notification.getLargeIcon()?.loadDrawable(this)?.toBitmap(width = 144, height = 144)
+    }.getOrNull() ?: run {
+      @Suppress("DEPRECATION")
+      extras.getParcelable(Notification.EXTRA_LARGE_ICON) as? Bitmap
+    }
+
+    app.mediaMonitor.onMediaNotificationPosted(
+      token = token,
+      packageName = sbn.packageName,
+      title = title,
+      artist = artist,
+      artwork = largeIconBitmap,
+      contentIntent = notification.contentIntent,
+    )
   }
 
   private fun extractMessagingSnippet(extras: Bundle): Pair<String, String> {

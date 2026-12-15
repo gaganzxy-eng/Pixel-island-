@@ -53,12 +53,14 @@ class IslandOverlayService : Service() {
   private var overlayContainer: View? = null
   private var layoutParams: WindowManager.LayoutParams? = null
   private var lastAppliedPresentation: IslandPresentationState? = null
+  private var expandedAtElapsedMs: Long = 0L
 
   private val app: PixelIslandApp
     get() = applicationContext as PixelIslandApp
 
   override fun onCreate() {
     super.onCreate()
+    isServiceRunning = true
     lifecycleOwner.onCreate()
     startForegroundWithNotification()
 
@@ -105,6 +107,7 @@ class IslandOverlayService : Service() {
   }
 
   override fun onDestroy() {
+    isServiceRunning = false
     stopSystemMonitors()
     detachOverlayWindow()
     lifecycleOwner.onDestroy()
@@ -202,7 +205,8 @@ class IslandOverlayService : Service() {
     val container = object : FrameLayout(this) {
       override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_OUTSIDE &&
-          app.coordinator.state.value.presentationState == IslandPresentationState.EXPANDED
+          app.coordinator.state.value.presentationState == IslandPresentationState.EXPANDED &&
+          android.os.SystemClock.elapsedRealtime() - expandedAtElapsedMs > 160L
         ) {
           app.coordinator.setExpanded(false)
         }
@@ -275,17 +279,26 @@ class IslandOverlayService : Service() {
     )
 
     val presentationChanged = lastAppliedPresentation != presentation
+    if (presentationChanged && presentation == IslandPresentationState.EXPANDED) {
+      expandedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+    }
     if (params.x != xPx || params.y != yPx || presentationChanged) {
       params.x = xPx
       params.y = yPx
       lastAppliedPresentation = presentation
+      if (presentationChanged) {
+        view.requestLayout()
+      }
       runCatching { wm.updateViewLayout(view, params) }
     }
   }
 
   private fun buildOverlayCallbacks(): IslandCallbacks {
     return IslandCallbacks(
-      onTapPill = { app.coordinator.toggleExpanded() },
+      onTapPill = {
+        app.mediaMonitor.refreshSessions()
+        app.coordinator.toggleExpanded()
+      },
       onLongPressPill = {
         val currentCalib = app.coordinator.state.value.isCalibrationMode
         app.coordinator.setCalibrationMode(!currentCalib)
@@ -444,6 +457,9 @@ class IslandOverlayService : Service() {
   }
 
   companion object {
+    @Volatile
+    var isServiceRunning: Boolean = false
+      private set
     const val CHANNEL_OVERLAY_SERVICE = "pixel_island_overlay_channel"
     const val NOTIF_ID_OVERLAY_SERVICE = 4001
     const val ACTION_PAUSE_OVERLAY = "com.example.pixelisland.ACTION_PAUSE_OVERLAY"

@@ -73,11 +73,14 @@ class PixelIslandViewModel(application: Application) : AndroidViewModel(applicat
     if (!latest.notificationListenerEnabled) {
       app.coordinator.clearNotificationMemory()
       app.mediaMonitor.clear()
-    } else if (settingsState.value.overlayEnabled) {
-      app.mediaMonitor.refreshSessions()
+    } else {
+      app.mediaMonitor.start()
     }
     if (latest.readPhoneStateGranted && settingsState.value.overlayEnabled) {
       app.callMonitor.start()
+    }
+    if (settingsState.value.overlayEnabled && latest.canDrawOverlays && !IslandOverlayService.isServiceRunning) {
+      IslandOverlayService.start(app)
     }
   }
 
@@ -237,6 +240,9 @@ class PixelIslandViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun toggleIslandExpanded() {
+    if (permissionStatus.value.notificationListenerEnabled) {
+      app.mediaMonitor.refreshSessions()
+    }
     app.coordinator.toggleExpanded()
   }
 

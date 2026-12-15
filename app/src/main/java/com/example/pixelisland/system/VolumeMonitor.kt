@@ -39,6 +39,10 @@ class VolumeMonitor(
   private var lastRingVol = -1
   private var lastAlarmVol = -1
   private var lastCallVol = -1
+  private var lastMusicMuted = false
+  private var lastRingMuted = false
+  private var lastAlarmMuted = false
+  private var lastCallMuted = false
   private var lastRingerMode = -1
 
   private val volumeReceiver = object : BroadcastReceiver() {
@@ -178,32 +182,44 @@ class VolumeMonitor(
     lastRingVol = am.getStreamVolume(AudioManager.STREAM_RING)
     lastAlarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
     lastCallVol = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+    lastMusicMuted = am.isStreamMute(AudioManager.STREAM_MUSIC)
+    lastRingMuted = am.isStreamMute(AudioManager.STREAM_RING)
+    lastAlarmMuted = am.isStreamMute(AudioManager.STREAM_ALARM)
+    lastCallMuted = am.isStreamMute(AudioManager.STREAM_VOICE_CALL)
     lastRingerMode = am.ringerMode
   }
 
   private fun checkPolledVolumeChanges() {
     val am = audioManager ?: return
     val music = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-    if (music != lastMusicVol) {
+    val musicMuted = am.isStreamMute(AudioManager.STREAM_MUSIC)
+    if (music != lastMusicVol || musicMuted != lastMusicMuted) {
       lastMusicVol = music
+      lastMusicMuted = musicMuted
       publishStreamVolume(AudioManager.STREAM_MUSIC)
       return
     }
     val call = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
-    if (call != lastCallVol) {
+    val callMuted = am.isStreamMute(AudioManager.STREAM_VOICE_CALL)
+    if (call != lastCallVol || callMuted != lastCallMuted) {
       lastCallVol = call
+      lastCallMuted = callMuted
       publishStreamVolume(AudioManager.STREAM_VOICE_CALL)
       return
     }
     val ring = am.getStreamVolume(AudioManager.STREAM_RING)
-    if (ring != lastRingVol) {
+    val ringMuted = am.isStreamMute(AudioManager.STREAM_RING)
+    if (ring != lastRingVol || ringMuted != lastRingMuted) {
       lastRingVol = ring
+      lastRingMuted = ringMuted
       publishStreamVolume(AudioManager.STREAM_RING)
       return
     }
     val alarm = am.getStreamVolume(AudioManager.STREAM_ALARM)
-    if (alarm != lastAlarmVol) {
+    val alarmMuted = am.isStreamMute(AudioManager.STREAM_ALARM)
+    if (alarm != lastAlarmVol || alarmMuted != lastAlarmMuted) {
       lastAlarmVol = alarm
+      lastAlarmMuted = alarmMuted
       publishStreamVolume(AudioManager.STREAM_ALARM)
       return
     }
@@ -227,13 +243,26 @@ class VolumeMonitor(
     }
     val current = am.getStreamVolume(normalizedStream)
     val max = am.getStreamMaxVolume(normalizedStream).coerceAtLeast(1)
-    val muted = am.isStreamMute(normalizedStream) || current == 0
+    val streamMuted = am.isStreamMute(normalizedStream)
+    val muted = streamMuted || current == 0
 
     when (normalizedStream) {
-      AudioManager.STREAM_MUSIC -> lastMusicVol = current
-      AudioManager.STREAM_RING -> lastRingVol = current
-      AudioManager.STREAM_ALARM -> lastAlarmVol = current
-      AudioManager.STREAM_VOICE_CALL -> lastCallVol = current
+      AudioManager.STREAM_MUSIC -> {
+        lastMusicVol = current
+        lastMusicMuted = streamMuted
+      }
+      AudioManager.STREAM_RING -> {
+        lastRingVol = current
+        lastRingMuted = streamMuted
+      }
+      AudioManager.STREAM_ALARM -> {
+        lastAlarmVol = current
+        lastAlarmMuted = streamMuted
+      }
+      AudioManager.STREAM_VOICE_CALL -> {
+        lastCallVol = current
+        lastCallMuted = streamMuted
+      }
     }
     lastRingerMode = am.ringerMode
 

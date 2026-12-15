@@ -272,4 +272,74 @@ class IslandStateCoordinatorTest {
     assertEquals(listOf(12_000L, 25_000L), restored[0].lapsMs)
     assertEquals(45_000L, restored[0].remainingMs)
   }
+
+  @Test
+  fun `volume and torch activities surface ahead of simultaneous media, timer, and notifications`() {
+    val coordinator = createCoordinator()
+    coordinator.setMedia(
+      IslandActivity.MediaActivity(
+        packageName = "com.spotify.music",
+        appName = "Spotify",
+        title = "Track",
+        artist = "Artist",
+        album = "Album",
+        isPlaying = true,
+        positionMs = 10_000L,
+        durationMs = 180_000L,
+      ),
+    )
+    coordinator.upsertTimer(
+      IslandActivity.TimerActivity(
+        id = "timer_focus",
+        label = "Focus",
+        mode = TimerMode.COUNTDOWN,
+        remainingMs = 120_000L,
+        totalMs = 300_000L,
+        elapsedMs = 180_000L,
+        isRunning = true,
+        isCompleted = false,
+      ),
+    )
+    coordinator.showNotification(
+      IslandActivity.NotificationActivity(
+        id = "notif_msg",
+        key = "msg_1",
+        packageName = "com.whatsapp",
+        appName = "WhatsApp",
+        title = "Sam",
+        text = "Hey",
+        isImportant = true,
+      ),
+    )
+
+    coordinator.setTorch(true)
+    assertTrue(
+      coordinator.state.value.activeActivities.any { it is IslandActivity.TorchActivity },
+    )
+    coordinator.showVolume(
+      IslandActivity.VolumeActivity(
+        streamType = 3,
+        streamLabel = "Media Volume",
+        currentLevel = 8,
+        maxLevel = 15,
+        isMuted = false,
+      ),
+    )
+    assertTrue(coordinator.state.value.primaryActivity is IslandActivity.VolumeActivity)
+
+    coordinator.dismissNotificationByKey("msg_1")
+    coordinator.setMedia(
+      IslandActivity.MediaActivity(
+        packageName = "com.spotify.music",
+        appName = "Spotify",
+        title = "Track",
+        artist = "Artist",
+        album = "Album",
+        isPlaying = true,
+        positionMs = 11_000L,
+        durationMs = 180_000L,
+      ),
+    )
+    assertTrue(coordinator.state.value.activeActivities.any { it is IslandActivity.TorchActivity })
+  }
 }

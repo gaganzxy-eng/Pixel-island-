@@ -168,14 +168,14 @@ class ActivityManager(
     }
 
     val urgencyBoost = when (activity) {
-      is IslandActivity.CallActivity -> if (activity.isIncoming) 500 else 120
-      is IslandActivity.VolumeActivity -> 350
-      is IslandActivity.ChargingActivity -> if (activity.isLowBattery || activity.isFull) 240 else 210
-      is IslandActivity.NotificationActivity -> if (activity.isImportant) 280 else 220
-      is IslandActivity.TimerActivity -> if (activity.isCompleted) 450 else 0
-      is IslandActivity.PreviewTestActivity -> 320
-      is IslandActivity.MediaActivity -> 0
-      is IslandActivity.TorchActivity -> 0
+      is IslandActivity.CallActivity -> if (activity.isIncoming) 800 else 250
+      is IslandActivity.VolumeActivity -> 820
+      is IslandActivity.NotificationActivity -> if (activity.isImportant) 360 else 280
+      is IslandActivity.ChargingActivity -> if (activity.isLowBattery || activity.isFull) 480 else 420
+      is IslandActivity.TimerActivity -> if (activity.isCompleted) 680 else 60
+      is IslandActivity.TorchActivity -> 360
+      is IslandActivity.PreviewTestActivity -> 550
+      is IslandActivity.MediaActivity -> 40
     }
     return baseScore + urgencyBoost
   }

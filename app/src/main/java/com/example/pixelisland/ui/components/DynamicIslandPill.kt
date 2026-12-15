@@ -7,16 +7,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -54,7 +51,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -113,7 +109,6 @@ data class IslandCallbacks(
   val onOpenApp: () -> Unit = {},
 )
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DynamicIslandPill(
   coordinatorState: IslandCoordinatorState,
@@ -195,7 +190,6 @@ fun DynamicIslandPill(
     )
   }
 
-  val interactionSource = remember { MutableInteractionSource() }
   val shape = RoundedCornerShape(animatedRadius)
 
   Box(
@@ -226,55 +220,80 @@ fun DynamicIslandPill(
             }
           }
         } else {
-          Modifier
-            .combinedClickable(
-              interactionSource = interactionSource,
-              indication = null,
-              onClick = {
-                if (settings.hapticFeedbackEnabled) {
-                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-                callbacks.onTapPill()
-              },
-              onLongClick = {
-                if (settings.hapticFeedbackEnabled) {
-                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                }
-                callbacks.onLongPressPill()
-              },
-            )
-            .pointerInput(presentation, settings.swipeToDismissEnabled) {
-              val thresholdPx = 36.dp.toPx()
-              awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                var totalDx = 0f
-                var totalDy = 0f
-                var abortedByChild = false
-                while (true) {
-                  val event = awaitPointerEvent(PointerEventPass.Main)
-                  val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                  if (!change.pressed) break
-                  if (change.isConsumed) {
-                    abortedByChild = true
-                    break
+          Modifier.pointerInput(
+            settings.swipeToDismissEnabled,
+            settings.hapticFeedbackEnabled,
+          ) {
+            val touchSlop = viewConfiguration.touchSlop
+            val tapSlop = maxOf(touchSlop, 12.dp.toPx())
+            val swipeThresholdPx = 34.dp.toPx()
+            val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(420L)
+
+            awaitEachGesture {
+              val down = awaitFirstDown(
+                requireUnconsumed = false,
+                pass = PointerEventPass.Final,
+              )
+              var totalDx = 0f
+              var totalDy = 0f
+              var lastPos = down.position
+              var consumedByChild = down.isConsumed
+              var longPressTriggered = false
+              val downTimeMs = System.currentTimeMillis()
+
+              while (true) {
+                val elapsed = System.currentTimeMillis() - downTimeMs
+                val remainingMs = (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
+                val event = if (!longPressTriggered && !consumedByChild) {
+                  withTimeoutOrNull(remainingMs) {
+                    awaitPointerEvent(PointerEventPass.Final)
                   }
-                  val delta = change.positionChange()
-                  totalDx += delta.x
-                  totalDy += delta.y
+                } else {
+                  awaitPointerEvent(PointerEventPass.Final)
                 }
-                if (!abortedByChild) {
-                  if (abs(totalDx) > thresholdPx && abs(totalDx) > abs(totalDy)) {
-                    if (totalDx < 0f) {
-                      callbacks.onSwipeNextActivity()
-                    } else {
-                      callbacks.onSwipePreviousActivity()
+
+                if (event == null) {
+                  if (!consumedByChild && abs(totalDx) <= tapSlop && abs(totalDy) <= tapSlop) {
+                    longPressTriggered = true
+                    if (settings.hapticFeedbackEnabled) {
+                      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
-                  } else if (settings.swipeToDismissEnabled && totalDy < -thresholdPx && abs(totalDy) >= abs(totalDx)) {
-                    callbacks.onSwipeDismiss()
+                    callbacks.onLongPressPill()
                   }
+                  continue
+                }
+
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (change.isConsumed) {
+                  consumedByChild = true
+                }
+                totalDx += change.position.x - lastPos.x
+                totalDy += change.position.y - lastPos.y
+                lastPos = change.position
+
+                if (!change.pressed) {
+                  break
+                }
+              }
+
+              if (!longPressTriggered && !consumedByChild) {
+                if (abs(totalDx) <= tapSlop && abs(totalDy) <= tapSlop) {
+                  if (settings.hapticFeedbackEnabled) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  }
+                  callbacks.onTapPill()
+                } else if (abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy)) {
+                  if (totalDx < 0f) {
+                    callbacks.onSwipeNextActivity()
+                  } else {
+                    callbacks.onSwipePreviousActivity()
+                  }
+                } else if (settings.swipeToDismissEnabled && totalDy < -swipeThresholdPx && abs(totalDy) >= abs(totalDx)) {
+                  callbacks.onSwipeDismiss()
                 }
               }
             }
+          }
         },
       ),
     contentAlignment = Alignment.Center,
