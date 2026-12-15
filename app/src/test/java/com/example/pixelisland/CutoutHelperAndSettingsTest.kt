@@ -54,8 +54,8 @@ class CutoutHelperAndSettingsTest {
       density = density,
     )
 
-    // halfScreen (206) - halfIsland (172) - edgePadding (10) = 24dp max shift -> 72px
-    assertTrue(xPx <= (24f * density).toInt() + 1)
+    // halfScreen (206) - halfIsland (172) - edgePadding (8) = 26dp max shift -> 78px
+    assertTrue(xPx <= (26f * density).toInt() + 1)
     assertTrue(yPx <= (cutout.screenHeightDp * 0.25f * density).toInt() + 1)
   }
 

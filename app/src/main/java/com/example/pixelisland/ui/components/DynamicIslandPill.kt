@@ -135,6 +135,7 @@ fun DynamicIslandPill(
   callbacks: IslandCallbacks,
   modifier: Modifier = Modifier,
   showSimulatedCameraDot: Boolean = false,
+  isOverlayWindow: Boolean = false,
 ) {
   val presentation = coordinatorState.presentationState
   if (presentation == IslandPresentationState.HIDDEN) return
@@ -162,7 +163,10 @@ fun DynamicIslandPill(
     IslandPresentationState.COMPACT,
     IslandPresentationState.MINIMAL,
     -> settings.compactHeightDp.dp
-    IslandPresentationState.EXPANDED -> expandedHeightFor(coordinatorState.primaryActivity)
+    IslandPresentationState.EXPANDED -> expandedHeightFor(
+      coordinatorState.primaryActivity,
+      extraTopClearanceDp = if (isOverlayWindow) 22.dp else 0.dp,
+    )
   }
 
   val targetRadius = when (presentation) {
@@ -192,8 +196,7 @@ fun DynamicIslandPill(
       Brush.linearGradient(listOf(EmeraldPulse.copy(alpha = 0.7f), EmeraldPulse.copy(alpha = 0.25f)))
     coordinatorState.primaryActivity is IslandActivity.ChargingActivity ->
       Brush.linearGradient(listOf(EmeraldPulse.copy(alpha = 0.65f), accentColor.copy(alpha = 0.3f)))
-    coordinatorState.primaryActivity is IslandActivity.TimerActivity &&
-      (coordinatorState.primaryActivity as IslandActivity.TimerActivity).isCompleted ->
+    (coordinatorState.primaryActivity as? IslandActivity.TimerActivity)?.isCompleted == true ->
       Brush.linearGradient(listOf(AmberGlow, CrimsonAlert))
     else -> Brush.linearGradient(
       listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f)),
@@ -292,6 +295,7 @@ fun DynamicIslandPill(
           isDeviceLocked = coordinatorState.isDeviceLocked,
           accentColor = accentColor,
           callbacks = callbacks,
+          extraTopClearanceDp = if (isOverlayWindow) 22.dp else 0.dp,
         )
         state == IslandPresentationState.MINIMAL -> DualMinimalPillContent(
           primary = coordinatorState.primaryActivity,
@@ -312,8 +316,11 @@ fun DynamicIslandPill(
   }
 }
 
-private fun expandedHeightFor(activity: IslandActivity?): Dp {
-  return when (activity) {
+private fun expandedHeightFor(
+  activity: IslandActivity?,
+  extraTopClearanceDp: Dp = 0.dp,
+): Dp {
+  val base = when (activity) {
     is IslandActivity.MediaActivity -> 178.dp
     is IslandActivity.NotificationActivity -> 152.dp
     is IslandActivity.TimerActivity -> 156.dp
@@ -323,6 +330,7 @@ private fun expandedHeightFor(activity: IslandActivity?): Dp {
     is IslandActivity.PreviewTestActivity -> 136.dp
     null -> 112.dp
   }
+  return base + extraTopClearanceDp
 }
 
 @Composable
@@ -644,11 +652,17 @@ private fun ExpandedIslandContent(
   isDeviceLocked: Boolean,
   accentColor: Color,
   callbacks: IslandCallbacks,
+  extraTopClearanceDp: Dp = 0.dp,
 ) {
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .padding(horizontal = 18.dp, vertical = 14.dp),
+      .padding(
+        start = 18.dp,
+        end = 18.dp,
+        top = 14.dp + extraTopClearanceDp,
+        bottom = 14.dp,
+      ),
   ) {
     when (activity) {
       is IslandActivity.MediaActivity -> ExpandedMediaCard(activity, accentColor, callbacks)

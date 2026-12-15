@@ -148,8 +148,7 @@ class IslandOverlayService : Service() {
         WindowManager.LayoutParams.TYPE_PHONE
       },
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -168,14 +167,6 @@ class IslandOverlayService : Service() {
       setViewTreeSavedStateRegistryOwner(lifecycleOwner)
       setViewTreeViewModelStoreOwner(lifecycleOwner)
       setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-      setOnApplyWindowInsetsListener { v, insets ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-          app.coordinator.updateCutoutMetrics(
-            CutoutHelper.readCutoutMetrics(this@IslandOverlayService, insets.displayCutout),
-          )
-        }
-        insets
-      }
       setContent {
         val uiSettings by app.settingsState.collectAsStateWithLifecycle()
         val coordState by app.coordinator.state.collectAsStateWithLifecycle()
@@ -190,6 +181,7 @@ class IslandOverlayService : Service() {
               settings = uiSettings,
               callbacks = buildOverlayCallbacks(),
               showSimulatedCameraDot = false,
+              isOverlayWindow = true,
             )
           }
         }

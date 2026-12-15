@@ -50,15 +50,14 @@ class IslandStateCoordinator(
     mediaFlow,
     previewTestFlow,
   ) { values ->
-    @Suppress("UNCHECKED_CAST")
     listOfNotNull(
-      values[0] as? IslandActivity,
-      values[1] as? IslandActivity,
-      values[2] as? IslandActivity,
-      values[3] as? IslandActivity,
-      values[4] as? IslandActivity,
-      values[5] as? IslandActivity,
-      values[6] as? IslandActivity,
+      values[0] as IslandActivity?,
+      values[1] as IslandActivity?,
+      values[2] as IslandActivity?,
+      values[3] as IslandActivity?,
+      values[4] as IslandActivity?,
+      values[5] as IslandActivity?,
+      values[6] as IslandActivity?,
     )
   }
 

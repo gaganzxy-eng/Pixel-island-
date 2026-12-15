@@ -94,14 +94,14 @@ fun CustomizeScreen(
               onClick = {
                 onUpdateSettings {
                   it.copy(
-                    compactWidthDp = 160f,
+                    compactWidthDp = 148f,
                     expandedWidthDp = 344f,
-                    compactHeightDp = 36f,
+                    compactHeightDp = 34f,
                     cornerRadiusDp = 26f,
                     offsetXdp = 0f,
-                    offsetYdp = 8f,
-                    topMarginDp = 8f,
-                    cutoutGapDp = 26f,
+                    offsetYdp = 6f,
+                    topMarginDp = 0f,
+                    cutoutGapDp = 28f,
                   )
                 }
               },
@@ -158,7 +158,7 @@ fun CustomizeScreen(
             value = settings.offsetYdp,
             unit = "dp",
             range = IslandSettings.MIN_OFFSET_Y_DP..IslandSettings.MAX_OFFSET_Y_DP,
-            onValueChange = { v -> onUpdateSettings { it.copy(offsetYdp = v, topMarginDp = v) } },
+            onValueChange = { v -> onUpdateSettings { it.copy(offsetYdp = v, topMarginDp = 0f) } },
           )
         }
       }

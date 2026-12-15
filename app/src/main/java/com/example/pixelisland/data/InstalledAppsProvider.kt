@@ -28,7 +28,7 @@ class InstalledAppsProvider(private val context: Context) {
         .mapNotNull { info ->
           val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
           if (pkg == context.packageName) return@mapNotNull null
-          val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+          val label = info.loadLabel(pm).toString().takeIf { it.isNotBlank() } ?: pkg
           InstalledAppInfo(
             packageName = pkg,
             appName = label,

@@ -117,9 +117,9 @@ class IslandNotificationListenerService : NotificationListenerService() {
 
   private fun extractBoundedIcon(sbn: StatusBarNotification): Bitmap? {
     return runCatching {
-      val small = sbn.notification.smallIcon?.loadDrawable(this)
-      val appDrawable = packageManager.getApplicationIcon(sbn.packageName)
-      (appDrawable ?: small)?.toBitmap(width = 72, height = 72)
+      val appDrawable = runCatching { packageManager.getApplicationIcon(sbn.packageName) }.getOrNull()
+      val drawable = appDrawable ?: sbn.notification.smallIcon?.loadDrawable(this)
+      drawable?.toBitmap(width = 72, height = 72)
     }.getOrNull()
   }
 

@@ -38,7 +38,7 @@ class CutoutHelperJvmTest {
       density = density,
     )
 
-    assertTrue(xPx <= (24f * density).toInt() + 1)
+    assertTrue(xPx <= (26f * density).toInt() + 1)
     assertTrue(yPx <= (cutout.screenHeightDp * 0.25f * density).toInt() + 1)
   }
 

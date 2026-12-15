@@ -332,6 +332,7 @@ private fun PixelIslandMainShell(
               onRequestOverlayPermission = onOpenOverlaySettings,
               onTestIsland = { viewModel.triggerTestIsland() },
               onToggleCalibration = { viewModel.toggleCalibrationMode() },
+              onUpdateSettings = { viewModel.updateSettings(it) },
               onTriggerCharging = { viewModel.triggerChargingPreview() },
               onTriggerVolume = { viewModel.triggerVolumePreview() },
               onTriggerNotification = { viewModel.triggerNotificationPreview() },

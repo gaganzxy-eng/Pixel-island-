@@ -45,14 +45,14 @@ data class IslandSettings(
   val onboardingCompleted: Boolean = false,
   val overlayEnabled: Boolean = false,
   val autoStartOnBoot: Boolean = false,
-  val compactWidthDp: Float = 160f,
+  val compactWidthDp: Float = 148f,
   val expandedWidthDp: Float = 344f,
-  val compactHeightDp: Float = 36f,
+  val compactHeightDp: Float = 34f,
   val cornerRadiusDp: Float = 26f,
   val offsetXdp: Float = 0f,
-  val offsetYdp: Float = 8f,
-  val topMarginDp: Float = 8f,
-  val cutoutGapDp: Float = 26f,
+  val offsetYdp: Float = 6f,
+  val topMarginDp: Float = 0f,
+  val cutoutGapDp: Float = 28f,
   val animationSpeed: AnimationSpeedPreset = AnimationSpeedPreset.BALANCED,
   val autoCollapseSeconds: Int = 6,
   val showWhenIdle: Boolean = true,
@@ -72,20 +72,20 @@ data class IslandSettings(
   val blockedPackages: Set<String> = emptySet(),
 ) {
   companion object {
-    const val MIN_COMPACT_WIDTH_DP = 118f
+    const val MIN_COMPACT_WIDTH_DP = 112f
     const val MAX_COMPACT_WIDTH_DP = 240f
     const val MIN_EXPANDED_WIDTH_DP = 280f
     const val MAX_EXPANDED_WIDTH_DP = 388f
-    const val MIN_COMPACT_HEIGHT_DP = 28f
+    const val MIN_COMPACT_HEIGHT_DP = 26f
     const val MAX_COMPACT_HEIGHT_DP = 48f
     const val MIN_RADIUS_DP = 14f
     const val MAX_RADIUS_DP = 36f
-    const val MIN_OFFSET_X_DP = -80f
-    const val MAX_OFFSET_X_DP = 80f
+    const val MIN_OFFSET_X_DP = -120f
+    const val MAX_OFFSET_X_DP = 120f
     const val MIN_OFFSET_Y_DP = 0f
-    const val MAX_OFFSET_Y_DP = 48f
+    const val MAX_OFFSET_Y_DP = 60f
     const val MIN_CUTOUT_GAP_DP = 0f
-    const val MAX_CUTOUT_GAP_DP = 44f
+    const val MAX_CUTOUT_GAP_DP = 48f
   }
 }
 

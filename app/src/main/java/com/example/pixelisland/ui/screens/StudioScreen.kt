@@ -1,5 +1,6 @@
 package com.example.pixelisland.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,10 +22,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -34,12 +40,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +56,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.pixelisland.model.IslandActivity
 import com.example.pixelisland.model.IslandCoordinatorState
@@ -63,6 +70,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PixelBlue
 import com.example.ui.theme.VioletAura
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +83,7 @@ fun StudioScreen(
   onRequestOverlayPermission: () -> Unit,
   onTestIsland: () -> Unit,
   onToggleCalibration: () -> Unit,
+  onUpdateSettings: ((IslandSettings) -> IslandSettings) -> Unit,
   onTriggerCharging: () -> Unit,
   onTriggerVolume: () -> Unit,
   onTriggerNotification: () -> Unit,
@@ -92,8 +101,8 @@ fun StudioScreen(
         .widthIn(max = 680.dp)
         .fillMaxSize()
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 20.dp, vertical = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(18.dp),
+        .padding(horizontal = 20.dp, vertical = 14.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -146,8 +155,8 @@ fun StudioScreen(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(18.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -195,19 +204,45 @@ fun StudioScreen(
               Text("Test Island")
             }
 
-            OutlinedButton(
-              onClick = onToggleCalibration,
-              modifier = Modifier
-                .weight(1f)
-                .height(48.dp)
-                .testTag("calibrate_toggle_button"),
-            ) {
-              Icon(Icons.Rounded.OpenWith, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.size(8.dp))
-              Text(if (coordinatorState.isCalibrationMode) "Done" else "Calibrate")
+            if (coordinatorState.isCalibrationMode) {
+              Button(
+                onClick = onToggleCalibration,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = EmeraldPulse,
+                  contentColor = Color.Black,
+                ),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("calibrate_toggle_button"),
+              ) {
+                Icon(Icons.Rounded.OpenWith, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Done")
+              }
+            } else {
+              OutlinedButton(
+                onClick = onToggleCalibration,
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("calibrate_toggle_button"),
+              ) {
+                Icon(Icons.Rounded.OpenWith, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Calibrate")
+              }
             }
           }
         }
+      }
+
+      // Interactive In-App Calibration Pad (controls real top overlay immediately without status bar interference)
+      AnimatedVisibility(visible = coordinatorState.isCalibrationMode) {
+        CalibrationPadCard(
+          settings = settings,
+          onUpdateSettings = onUpdateSettings,
+        )
       }
 
       // Live Module Triggers
@@ -260,8 +295,8 @@ fun StudioScreen(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(18.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -295,7 +330,7 @@ fun StudioScreen(
               FilledTonalButton(
                 onClick = { onStartCountdown(mins) },
                 modifier = Modifier
-                  .height(48.dp)
+                  .height(44.dp)
                   .testTag("timer_preset_${mins}m"),
               ) {
                 Text("${mins}m")
@@ -305,7 +340,7 @@ fun StudioScreen(
               onClick = onStartStopwatch,
               colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = Color.Black),
               modifier = Modifier
-                .height(48.dp)
+                .height(44.dp)
                 .testTag("stopwatch_start_button"),
             ) {
               Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -317,6 +352,134 @@ fun StudioScreen(
       }
 
       Spacer(Modifier.height(12.dp))
+    }
+  }
+}
+
+@Composable
+private fun CalibrationPadCard(
+  settings: IslandSettings,
+  onUpdateSettings: ((IslandSettings) -> IslandSettings) -> Unit,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    shape = RoundedCornerShape(22.dp),
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(22.dp)),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column {
+          Text("Live Cutout Calibration", style = MaterialTheme.typography.titleMedium)
+          Text(
+            text = "X: ${settings.offsetXdp.roundToInt()}dp • Y: ${settings.offsetYdp.roundToInt()}dp • W: ${settings.compactWidthDp.roundToInt()}dp",
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+        TextButton(
+          onClick = {
+            onUpdateSettings {
+              it.copy(
+                offsetXdp = 0f,
+                offsetYdp = 6f,
+                compactWidthDp = 148f,
+                compactHeightDp = 34f,
+                cutoutGapDp = 28f,
+              )
+            }
+          },
+          modifier = Modifier.testTag("calibration_center_button"),
+        ) {
+          Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.size(4.dp))
+          Text("Center")
+        }
+      }
+
+      // Nudge D-Pad
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        FilledTonalIconButton(
+          onClick = { onUpdateSettings { it.copy(offsetXdp = it.offsetXdp - 2f) } },
+          modifier = Modifier.size(48.dp),
+        ) {
+          Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Move left")
+        }
+        Column(
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          FilledTonalIconButton(
+            onClick = { onUpdateSettings { it.copy(offsetYdp = it.offsetYdp - 2f) } },
+            modifier = Modifier.size(48.dp),
+          ) {
+            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move up")
+          }
+          FilledTonalIconButton(
+            onClick = { onUpdateSettings { it.copy(offsetYdp = it.offsetYdp + 2f) } },
+            modifier = Modifier.size(48.dp),
+          ) {
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move down")
+          }
+        }
+        FilledTonalIconButton(
+          onClick = { onUpdateSettings { it.copy(offsetXdp = it.offsetXdp + 2f) } },
+          modifier = Modifier.size(48.dp),
+        ) {
+          Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Move right")
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = { onUpdateSettings { it.copy(compactWidthDp = it.compactWidthDp - 6f) } },
+          modifier = Modifier.weight(1f).height(44.dp),
+        ) {
+          Text("Width -")
+        }
+        OutlinedButton(
+          onClick = { onUpdateSettings { it.copy(compactWidthDp = it.compactWidthDp + 6f) } },
+          modifier = Modifier.weight(1f).height(44.dp),
+        ) {
+          Text("Width +")
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = { onUpdateSettings { it.copy(cutoutGapDp = it.cutoutGapDp - 2f) } },
+          modifier = Modifier.weight(1f).height(44.dp),
+        ) {
+          Text("Gap -")
+        }
+        OutlinedButton(
+          onClick = { onUpdateSettings { it.copy(cutoutGapDp = it.cutoutGapDp + 2f) } },
+          modifier = Modifier.weight(1f).height(44.dp),
+        ) {
+          Text("Gap +")
+        }
+      }
     }
   }
 }
@@ -346,7 +509,7 @@ fun PixelBezelPreviewCard(
             ),
           ),
         )
-        .padding(top = 14.dp, bottom = 18.dp, start = 12.dp, end = 12.dp),
+        .padding(top = 14.dp, bottom = 16.dp, start = 12.dp, end = 12.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Row(
@@ -383,14 +546,18 @@ fun PixelBezelPreviewCard(
           callbacks = callbacks,
           showSimulatedCameraDot = true,
           modifier = Modifier.offset(
-            x = (settings.offsetXdp * 0.35f).dp,
-            y = (settings.offsetYdp * 0.35f).dp,
+            x = (settings.offsetXdp * 0.45f).dp,
+            y = (settings.offsetYdp * 0.45f).dp,
           ),
         )
       }
 
       Text(
-        text = "Tap pill to expand • Long-press to drag-calibrate • Swipe up to dismiss",
+        text = if (coordinatorState.isCalibrationMode) {
+          "Drag the pill above or use the D-Pad below to align with your camera"
+        } else {
+          "Tap pill to expand • Long-press or tap Calibrate to align • Swipe up to dismiss"
+        },
         style = MaterialTheme.typography.labelSmall,
         color = Color.White.copy(alpha = 0.55f),
       )
